@@ -1,6 +1,6 @@
 # TradeBot-23 API
 
-The app and the server both follow this file. Change it only in a PR we both approve.
+The app and the server both follow this file. Only the team lead approves a change here, and tells the partner about it.
 
 ## Rules
 
@@ -12,6 +12,7 @@ The app and the server both follow this file. Change it only in a PR we both app
 - All example values below are made up.
 
 The API must never let the app switch a market to `live`, change a loss limit, or read or write any API key.
+The capital limit is not a loss limit. The client may change it, with the password.
 
 ## Errors
 
@@ -86,6 +87,7 @@ No login. Returns no private data.
 }
 ```
 
+`orders_waiting` does not count orders with `low_balance`.
 `stopped` means the client pressed Stop. `halted` means the bot stopped itself at its 20% loss limit.
 
 ### GET /v1/orders
@@ -104,6 +106,9 @@ Optional filters: `market`, `date`, `state`.
       "side": "BUY",
       "suggested_qty": 30,
       "last_close": 330.0,
+      "low_balance": false,
+      "available": 10000.0,
+      "one_share_cost": 331.32,
       "state": "waiting",
       "filled_qty": 0,
       "filled_price": null,
@@ -116,6 +121,10 @@ Optional filters: `market`, `date`, `state`.
 
 `news_result` is `buy`, `warn`, `block` or `sell`. A `block` order is listed for information only and cannot be confirmed.
 `needs_confirm` is `false` when the bot fills or sends the order itself. The app then shows no confirm button.
+`available` is the most the bot allows for this order. `one_share_cost` is one share at `last_close` with the fee. Both are `null` for a sell.
+`low_balance` is `true` for a buy signal when `available` does not cover one share. `suggested_qty` is then 0, and the bot does not
+count the order as bought. The app shows the label "Low balance" with both amounts. A client who adds money and buys anyway can
+still confirm it when `needs_confirm` is `true`, so that the bot follows the share and gives its sell signal later. A sell never has `low_balance`.
 `trade_date` is the planned next trading day. On a holiday the order stays open until the next real trading day ends.
 A market in `paper` mode uses fake money, and the app must say so on every screen that shows an order or an amount.
 
@@ -133,6 +142,9 @@ Same fields as above, plus the reason and the news behind it.
   "side": "BUY",
   "suggested_qty": 30,
   "last_close": 330.0,
+  "low_balance": false,
+  "available": 10000.0,
+  "one_share_cost": 331.32,
   "state": "waiting",
   "filled_qty": 0,
   "filled_price": null,
@@ -213,6 +225,58 @@ Nothing is sold, and the client looks after the shares held. The app must say so
 - Works for `stopped` and for `halted`. A wrong password gives 401 and counts as a failed login.
 - Before `undo_until`, `password` is not needed and the expired orders come back as `waiting`. This works for `stopped` only.
 - After a resume from `halted`, the 20% loss limit is measured from the value on that day.
+
+### GET /v1/safety?market=dse
+
+Read only.
+
+```json
+{
+  "market": "dse",
+  "currency": "BDT",
+  "mode": "paper",
+  "requested_mode": "paper",
+  "max_capital": 5000.0,
+  "capital_used": 0.0,
+  "daily_loss_limit_pct": 5.0,
+  "total_loss_limit_pct": 20.0,
+  "stop_value": 82675.0,
+  "paper_days": 6,
+  "paper_days_required": 20,
+  "checks": [
+    {"id": "backtest", "ok": false},
+    {"id": "paper_run", "ok": false},
+    {"id": "client_approval", "ok": false},
+    {"id": "legal_opinion", "ok": false},
+    {"id": "order_route", "ok": false},
+    {"id": "limits_armed", "ok": true}
+  ],
+  "checked_at": "2026-12-28T15:02:00+06:00"
+}
+```
+
+`mode` is what the bot really runs in and `requested_mode` is what the lead asked for. They differ when a check fails.
+`max_capital` is `null` until the client sets it. `capital_used` is what the open shares cost, with the fee.
+Below `stop_value` the bot stops itself. `checked_at` is the time of the bot run that made the checks. Before the first run,
+`stop_value` and `checked_at` are `null` and every check is `false`. The app writes the Bangla text for each `id`.
+
+### POST /v1/capital-limit
+
+The most money the client lets the bot use in one market, in that market's currency.
+
+```json
+{"market": "dse", "max_capital": 5000, "password": "example-only"}
+```
+
+```json
+{"market": "dse", "currency": "BDT", "max_capital": 5000.0, "changed_at": "2026-12-28T20:14:00+06:00"}
+```
+
+- A wrong password gives 401 and counts as a failed login. An amount of 0 or less, or one that is not a number, gives 422.
+- The next bot run uses the new limit. Orders already shown keep their size.
+- A lower limit sells nothing. It only stops new buys until there is room again.
+- It is used in `alert` and `live`. It never changes the mode and does not count as the client's approval.
+- Every change is kept with its time.
 
 ### GET /v1/positions
 

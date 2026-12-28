@@ -25,6 +25,7 @@ Read this file, `CONTRIBUTING.md`, `docs/API.md` and your task in `docs/AGENT_TA
 1. Claude (the news advisor) reports news in a fixed format and may add a short suggestion for the client to read.
    Code never uses the suggestion. Claude never decides and never places an order.
 2. The app never holds an API key, never changes a loss limit and never turns a market `live`.
+   The client may change only the capital limit from the app, with the password.
 3. Stop silences buy and sell signals and sells nothing. Say this clearly wherever Stop appears.
 4. A sell signal is never blocked by news.
 5. If something is unknown, the bot does the safer thing and says why. It never fails silently.

@@ -12,7 +12,7 @@ Copy the layout, words, colours and order of information. Values come from the A
 | Shares, Share | Holdings |
 | News | News per share |
 | Result | Paper or real results |
-| Safety | Limits and mode, read only |
+| Safety | Limits and mode, read only. The capital limit is new and has no design yet: same style, with a password |
 
 Colours: ink `#12263F`, background `#E6EBF1`, order card `#FFB81C`, sell or danger `#B3202F`, good `#0A6B4C`.
 Font: Anek Bangla.
