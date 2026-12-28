@@ -640,9 +640,10 @@ class TestErrorsAndRoutes(AppCase):
         self.assertEqual(r.status_code, 405)
         self.assertEqual(set(r.json()), {"error"})
 
-    def test_paths_for_later_tasks_do_not_exist_yet(self):
+    def test_paths_that_are_not_in_the_contract_do_not_exist(self):
         h = self.auth()
-        for method, path in (("POST", "/v1/stop"), ("POST", "/v1/resume"), ("GET", "/v1/safety"), ("POST", "/v1/capital-limit")):
+        for method, path in (("POST", "/v1/logout"), ("GET", "/v1/admin"), ("POST", "/v1/mode"), ("POST", "/v1/api-key"),
+                             ("POST", "/v1/loss-limit"), ("PUT", "/v1/capital-limit")):
             with self.subTest(path=path):
                 self.assertIn(self.client.request(method, path, headers=h).status_code, (404, 405))
 
