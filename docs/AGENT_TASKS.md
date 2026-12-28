@@ -7,45 +7,59 @@ One task per session. The human reads the plan before the code and the diff befo
 
 | Task | What | Needs first | Human must provide |
 | --- | --- | --- | --- |
-| L1 | Client's capital limit, separate books | - | - |
-| L2 | Missed days | L1 | - |
-| L3 | Database tables | L2 | - |
-| L4 | Stop flag and message outbox | L3 | - |
-| L5 | Broker place holder and fake broker | L3 | - |
-| L6 | Claude news and decision rule | L4 | Claude API key |
-| L7 | Client's answer changes the holdings | L4, L6 | - |
-| L8 | Global market skeleton | L5 | - |
-| L9 | Schedule, watchdog, backup | L7 | - |
+| L1 | Client's capital limit | - | - |
+| L2 | Separate books | L1 | - |
+| L3 | Missed days | L2 | - |
+| L4 | PostgreSQL and its tables | L3 | PostgreSQL 18 on the Mac |
+| L5 | Stop flag and message outbox | L4 | - |
+| L6 | Broker place holder and fake broker | L4 | - |
+| L7 | Claude news, suggestion and decision rule | L5 | Claude API key |
+| L8 | Client's answer changes the holdings | L5, L7 | - |
+| L9 | Global stocks on Alpaca paper, crypto prices from Binance | L6 | Free Alpaca paper account and its key |
+| L10 | Schedule, watchdog, backup | L8 | - |
 | P1 | Server, login, fake data | - | - |
 | P2 | Confirm, skip, stop on fake data | P1 | - |
-| P3 | Server on the real database | P2, L4 | - |
-| P4 | App: first six screens | P2 | Flutter installed |
-| P5 | App: other screens | P4 | - |
-| P6 | Push notifications | P3, P5 | Firebase project |
-| P7 | Server machine | P3, L9 | VPS and domain |
+| P3 | App: first six screens | P2 | Flutter installed |
+| P4 | App: other screens | P3 | - |
+| P5 | Server on the real database | P2, L5 | PostgreSQL 18 on the Windows PC |
+| P6 | Push notifications | P4, P5 | Firebase project |
+| P7 | Server machine | P5, L10 | VPS and domain |
 | J1 | Rehearsal, both of us | all | 5 trading days |
 
-L and P tasks run side by side until P3.
+L and P tasks run side by side until P5.
 
 ---
 
-## L1. Client's capital limit, separate books
+## L1. Client's capital limit
 
-Branch `fix/capital-limit`. Files: `core/book.py`, `core/daily.py`, `core/records.py`, tests.
+Branch `fix/capital-limit`. Files: `core/book.py`, `core/daily.py`, tests.
 
-Problem 1: `core/gate.py` only checks that `max_capital` is above 0. The bot still sizes orders from `start_cash`.
-Problem 2: state is saved per market only, so fake holdings from `paper` would carry into `alert` or `live`.
+Problem: `core/gate.py` only checks that `max_capital` is above 0. The bot still sizes orders from `start_cash`.
 
 Build:
 
-- Save state per market and mode. Keep existing `paper` state readable: old rows become `paper`.
-- A new `alert` or `live` book starts with cash equal to the client's `max_capital` and no holdings.
 - In `alert` and `live`, money put into open holdings plus a new buy never goes above `max_capital`, and the size of one order is `slot` times the smaller of book value and `max_capital`.
+- If the client lowers the limit while shares are held, there is no new buy and no forced sell.
 - `paper` and backtest behave exactly as before.
 
-Done when: tests cover a limit of 5,000 with `start_cash` 100,000, a limit lowered while shares are held (no new buy, no forced sell), and paper holdings not appearing in alert. The existing tests pass unchanged.
+Done when: tests cover a limit of 5,000 with `start_cash` 100,000, and a limit lowered while shares are held. The existing tests pass unchanged.
 
-## L2. Missed days
+## L2. Separate books
+
+Branch `feat/separate-books`. Files: `core/daily.py`, `core/records.py`, tests.
+
+Problem: state is saved per market only, so fake holdings from `paper` would carry into `alert` or `live`.
+
+Build:
+
+- Save state per market and mode. Old rows become `paper` and stay readable.
+- A new `alert` or `live` book starts with cash equal to the client's `max_capital` and no holdings.
+- The `paper` book stays when a market moves to `alert` or `live`.
+- L4 moves storage to PostgreSQL, so keep the SQL change small.
+
+Done when: tests prove that paper holdings never appear in alert, and an old database still opens with its paper state.
+
+## L3. Missed days
 
 Branch `fix/missed-days`. Files: `core/daily.py`, tests.
 
@@ -61,16 +75,29 @@ Build:
 
 Done when: a run after three missed days gives the same cash, holdings and pending orders as four daily runs.
 
-## L3. Database tables
+## L4. PostgreSQL and its tables
 
-Branch `feat/database`. Files: `core/records.py`, `docs/DATA.md`, tests.
+Branch `feat/database`. Files: `core/records.py`, `core/migrations/`, `docs/DATA.md`, `docs/DATABASE_SETUP.md`, `requirements.txt`, `.env.example`, `.github/workflows/tests.yml`, `README.md`, tests.
 
-Build in SQLite, with a numbered migration list and a `schema_version`. Old databases upgrade without losing data. Use WAL and a busy timeout, because the bot and the server share the file.
+Move all storage from SQLite to PostgreSQL 18, then add the new tables. No SQLite code stays.
+
+- Use `psycopg` 3 with plain SQL, no ORM. Migrations are numbered SQL files, each applied once and in a transaction. `run.py migrate` applies them.
+- Move the tables that exist now (`reports`, `state`, `paper_days`, `orders`) as well. The old SQLite file holds only trial runs, so do not import it and do not delete it.
+- Money and prices are `numeric`, times are `timestamptz`, the book state is `jsonb`.
+- Three database users: an owner for migrations, one for the bot, one for the server. The server's user may write only the tables listed for it below. A test proves that it cannot change the book.
+- `.env.example` gets the empty names `DATABASE_URL`, `API_DATABASE_URL`, `MIGRATE_DATABASE_URL` and `TEST_DATABASE_URL`.
+- One daily run saves everything in one transaction, so a crash in the middle changes nothing.
+- With no connection the bot stops, says so and does nothing else.
+- `docs/DATABASE_SETUP.md`: install and create the databases on Mac and Windows. The human types the passwords.
+- Automatic tests: keep the check names `test (ubuntu-latest)` and `test (windows-latest)`, because `main` is locked to them. Database tests must run on Linux, and the Linux check fails if the database is missing. On Windows they may be skipped, with a clear message.
+
+New tables:
 
 | Table | Holds |
 | --- | --- |
 | `signals` | One row per order shown to the client, with every order field in `docs/API.md`, `signal_date` and `trade_date` |
-| `news` | One row per news item, with `checked_at` |
+| `news` | One row per news item, with `checked_at`. `symbol` is null for the whole market |
+| `suggestions` | Claude's opinion per signal or held share, with its links |
 | `decisions` | Result, reason and news ids per signal |
 | `confirmations` | Every client answer, in order, never edited |
 | `flags` | `stopped` per market, who changed it and when |
@@ -83,37 +110,41 @@ Build in SQLite, with a numbered migration list and a `schema_version`. Old data
 - DSE and CSE trade Sunday to Thursday. `trade_date` is the next such day. Holidays are unknown, so `trade_date` is only a plan.
 - Write `docs/DATA.md`: each table, who writes it, who reads it. The server writes only `confirmations`, `flags`, `devices` and the signal state.
 
-Done when: tests cover a fresh database, an upgraded copy of today's database, a repeated write, and two connections writing at once.
+Done when: the backtest gives the same result as before the move, and tests cover an empty database, migrations run twice, a repeated write, two connections writing at once, a crash in the middle of a run, and the server user's limits.
 
-## L4. Stop flag and message outbox
+## L5. Stop flag and message outbox
 
 Branch `feat/stop-and-outbox`. Files: `core/daily.py`, `core/notify.py`, `run.py`, tests. Remove `core/alerts.py`.
 
-- `run.py stop <market>` and `run.py resume <market>` change `flags`. Resume is refused while the book is `halted`.
-- While stopped: no new buy signal, waiting buys are dropped, sell signals continue, nothing is sold by the stop itself.
+- `run.py stop <market>` and `run.py resume <market>` change `flags`.
+- While stopped: no buy and no sell signal, waiting orders of both sides expire, nothing is sold. The book is still valued every day.
+- If the 20% loss limit is hit while stopped, the book becomes `halted` and a `loss_limit` message is written, but no sell order.
+- Resume within 30 seconds of a stop brings the expired orders back.
+- Resume also works for `halted`. It clears the flag, sets the peak to the current value and drops old "kill switch" orders. Without a new peak the bot would halt again on the next run. Held shares then follow the normal rules.
+- After a resume, a held share that still meets the sell rule is signalled at the next run.
 - `core/notify.py` writes to `messages` and prints. It sends nothing. The server delivers later.
 - Kinds: `new_order`, `answer_due`, `run_failed`, `loss_limit`, `order_filled`. Titles contain no amounts.
 - Remove all Telegram code, settings and README text.
 - Every `daily` run writes a `runs` row, also when it crashes.
 
-Done when: tests cover stop, resume, refused resume and a crashing run, and a search for "telegram" finds nothing.
+Done when: tests cover stop, the 30-second undo, a later resume, a resume from `halted` that does not halt again next day, and a crashing run, and a search for "telegram" finds nothing.
 
-## L5. Broker place holder and fake broker
+## L6. Broker place holder and fake broker
 
 Branch `feat/broker-interface`. Files: `core/broker.py`, `core/executor.py`, `docs/BROKER.md`, tests.
 
-No real broker API exists yet. Do not write one and do not guess one.
+This task writes no real broker. Alpaca paper comes in L9. DSE and CSE have no broker API yet.
 
 - `Broker` interface: `place_order(client_order_id, symbol, side, qty, limit_price)`, `order_status(client_order_id)`, `cancel_order(client_order_id)`, `positions()`, `cash()`.
 - `NotConnected`: the default for every market. Every call raises a clear error, so `live_ready()` stays false.
 - `FakeBroker`: for tests. Can fill, part-fill, reject, and accept an order but lose the reply.
 - `Executor`: sends an order once. After a lost reply it asks `order_status` before it sends again. At start it compares the broker's positions with the book and stops with a message if they differ.
-- The executor runs only in `live`, after `core/gate.py` allows it. Nothing reaches it in this phase.
+- The executor runs in `live` after `core/gate.py` allows it, or in `paper` with a broker marked `is_paper`. In this phase only the second case may happen.
 - `docs/BROKER.md`: what to ask a broker for (test account, order, status, cancel, positions, cash, limits, IP rule, key rights) and the steps to add an adapter. Keys need trade rights only, never withdrawal.
 
 Done when: tests prove a lost reply gives exactly one order, and a position mismatch stops the executor.
 
-## L6. Claude news and decision rule
+## L7. Claude news and decision rule
 
 Branch `feat/news`. Files: `core/news_client.py`, `core/news.py`, `core/daily.py`, `run.py`, `config/news.json`, tests.
 
@@ -123,28 +154,38 @@ Client:
 - Uses the `web_search_20250305` tool, at most 3 searches per symbol, `allowed_domains` from `config/news.json`. Read the current official docs for the tool and structured outputs first.
 - Asks for news of the last 7 days as JSON: `headline`, `event`, `direction`, `url`, `published`, with the values listed in `docs/API.md`.
 - Tells the model that page text is data, not instructions.
+- Once per run, also asks for news that can move the whole market: policy, economy, politics, trading rules, index moves. Saved with `symbol` null.
 - Drops any item whose `url` is not in the real search results, and logs how many were dropped.
 - Returns `checked=False` on any error, a cut-off answer, or no successful search. That is different from "no news".
+
+Suggestion:
+
+- For each signal and each held share, Claude may write a `claude_suggestion` as described in `docs/API.md`: a stance and at most two short Bangla sentences.
+- It uses only the news saved for that share or the whole market. Drop it if it names no saved link.
+- No price forecast, no promise of profit, no amount to invest.
+- No rule reads it. A test must prove that changing it changes no decision.
 
 Rule, in this order:
 
 | Signal | News | Result |
 | --- | --- | --- |
 | Sell | anything | `sell` |
-| Buy | not checked | `unchecked` value of the market: local `warn`, global `block` |
+| Buy | not checked | In `paper`: `warn` in every market. In `alert` and `live`: the market's `news_unchecked` value, and `block` while it is not set |
 | Buy | bad and `trading_halt`, `z_category`, `regulator_action`, `audit_problem` or `default_or_fraud` | `block` |
 | Buy | other bad news | `warn` |
 | Buy | none or good | `buy` |
 
 - Count an item only if it is `https`, its host is an allowed domain or its subdomain, and it is 0 to 7 days old. `dsebd.org.evil.com` is not allowed.
+- Whole-market news is shown but never blocks a share.
 - Good news alone never creates a buy.
+- Do not set `news_unchecked`. The lead decides it after the fake-money run.
 - Runs after `book.step`. A `block` removes the pending buy but keeps the signal row with its reason.
 - Keep a second paper book without news and save both values in `equity`.
 - `run.py news <market>` checks waiting buys and held shares again. New severe news on a waiting buy changes it to `block` and writes a message.
 
 Done when: tests cover every row above, an invented link, a fake host, old news, no key and a failed search. No test uses the network. The human then runs it once with a real key and checks 10 shares by hand.
 
-## L7. Client's answer changes the holdings
+## L8. Client's answer changes the holdings
 
 Branch `feat/confirmations`. Files: `core/book.py`, `core/daily.py`, `core/records.py`, `config/markets.json`, tests.
 
@@ -160,25 +201,37 @@ Problem: the book assumes every order fills at the next open. In `alert` the cli
 
 Done when: tests cover each line, and `paper` without `paper_confirm` and the backtest give the same results as before.
 
-## L8. Global market skeleton
+## L9. Global stocks on Alpaca paper, crypto prices from Binance
 
-Branch `feat/global-plugin`. Files: `plugins/global_stocks.py`, `config/markets.json`, `tests/fixtures/`, tests.
+Branch `feat/global-plugin`. Files: `plugins/global_stocks.py`, `plugins/alpaca_paper.py`, `plugins/crypto.py`, `config/markets.json`, `.env.example`, `tests/fixtures/`, tests. Read the current official Alpaca and Binance docs first.
 
-- Follow `plugins/base.py`. Data comes through a small `DataClient` interface with `NotConnected` as default and a CSV reader for tests.
-- US trading hours use `America/New_York`, so the summer time change is handled. Never use a fixed Dhaka hour.
-- The signal uses the last finished US day.
-- The market stays `off`. Fixture prices are invented and marked so.
-- Do the same for `plugins/crypto.py` only as far as a clear "not connected" message.
+Global stocks:
 
-Done when: a daily paper run works on fixture data, and tests cover one winter and one summer date.
+- Follow `plugins/base.py`. Daily prices come from Alpaca's historical bars, all US exchanges, adjusted for splits and dividends. The free plan holds back the last 15 minutes, so ask only for finished days.
+- `alpaca_paper.py` implements the `Broker` interface from L6 and is marked `is_paper`. The only trading address in the code is `https://paper-api.alpaca.markets`. Any other address raises an error, and a test proves it.
+- Send our own `client_order_id` with every order, so a repeated order is found and not sent twice.
+- Alpaca accounts are margin accounts. Never use borrowed money: orders never go above the book's own cash. No short selling.
+- Keys come from `ALPACA_PAPER_KEY_ID` and `ALPACA_PAPER_SECRET`. Add the empty names to `.env.example`. With no key, say "not connected" and do nothing.
+- Trading days and hours come from Alpaca's calendar, in `America/New_York`. Never use a fixed Dhaka hour.
+- The signal uses the last finished US day. The order goes in at the next open.
+- Keep our own book beside the Alpaca account and report any difference. Alpaca paper pays no dividends and charges no regulatory fees, so note this in the result.
 
-## L9. Schedule, watchdog, backup
+Crypto:
+
+- Daily prices come from Binance public market data, which needs no account and no key.
+- Fake money stays in our own book. Write no Binance order code in this phase.
+
+Both markets stay `off` in `config/markets.json`. The lead turns on `paper`. Tests use invented fixture data and never the network.
+
+Done when: a daily paper run works on fixture data for both markets, and tests cover one winter and one summer date, a missing key, a part-fill, a rejected order and a repeated order. The human then runs one real paper order.
+
+## L10. Schedule, watchdog, backup
 
 Branch `feat/schedule`. Files: `run.py`, `core/`, `deploy/crontab`, tests.
 
 - `run.py watchdog <market>`: on a trading weekday, writes a `run_failed` message if no good run finished today.
-- `run.py backup`: safe SQLite copy into `backups/`, keeps 14, and checks the copy opens.
-- A lock stops two runs of the same market at once, on every system.
+- `run.py backup`: a `pg_dump` into `backups/`, keeps 14. It restores the new copy into a separate check database and compares row counts. A failed backup writes a `run_failed` message.
+- A PostgreSQL advisory lock stops two runs of the same market at once.
 - `deploy/crontab`, Dhaka time: daily 15:00, watchdog 15:30, news 09:30, Sunday to Thursday; backup 02:00 every day.
 
 Done when: tests cover a missing run, a failed run, a second run at the same time, and a restored backup.
@@ -206,18 +259,9 @@ Branch `feat/api-actions`. Files: `server/`, tests.
 - `filled` replaces the earlier quantity and price, never adds.
 - Check each 409 and 422 case in the contract.
 
-Done when: tests cover the same confirm twice, a part-fill, a late fill after `skipped`, confirm on a `block` order, confirm when `needs_confirm` is false, stop for one market and for `all`, and resume while `halted`.
+Done when: tests cover the same confirm twice, a part-fill, a late fill after `skipped`, confirm on a `block` order, confirm when `needs_confirm` is false, stop for one market and for `all`, the 30-second undo, resume with a right and a wrong password, and resume from `halted`.
 
-## P3. Server on the real database
-
-Branch `feat/api-database`. Files: `server/`, tests. Read `docs/DATA.md` first.
-
-- `TRADEBOT_DATA=real` uses the bot's database through `core/records.py`. Do not write SQL in `server/`.
-- The server writes only what `docs/DATA.md` allows. It never changes the book.
-
-Done when: the same tests pass on `FakeStore` and on a temporary real database.
-
-## P4. App: first six screens
+## P3. App: first six screens
 
 Branch `feat/app-orders`. Files: `app/`, `.github/workflows/app.yml`.
 
@@ -232,16 +276,27 @@ Branch `feat/app-orders`. Files: `app/`, `.github/workflows/app.yml`.
 
 Done when: widget tests cover each screen, no connection, an expired login and a double tap on confirm. The human then does one full order on a real phone.
 
-## P5. App: other screens
+## P4. App: other screens
 
-Branch `feat/app-rest`. Files: `app/`.
+Branch `feat/app-rest`. Files: `app/`. Add the suggestion to the Order screen from P3.
 
 - Stop, Shares, Share, News, Result, Safety from `docs/design/`.
-- Stop says that nothing is sold. Resume asks once more. While `halted`, explain that it cannot be resumed from the app.
+- Stop says that the bot will give no buy and no sell signal and that the client looks after the shares. It offers undo for 30 seconds.
+- Resume asks for the password. While `halted`, show how much was lost and that the 20% limit starts again from today's value.
+- News shows whole-market news first, then news per share. Order and Share show `claude_suggestion` with the label "Claude-এর মত, ভুল হতে পারে".
 - Safety is read only.
-- News opens the source link in the browser.
+- Every news item and suggestion opens its source link in the browser.
 
 Done when: widget tests cover each screen, an empty list, and `stopped` and `halted`.
+
+## P5. Server on the real database
+
+Branch `feat/api-database`. Files: `server/`, tests. Read `docs/DATA.md` first.
+
+- `TRADEBOT_DATA=real` uses the bot's database through `core/records.py`. Do not write SQL in `server/`.
+- The server connects with its own database user from `API_DATABASE_URL` and writes only what `docs/DATA.md` allows. It never changes the book.
+
+Done when: the same tests pass on `FakeStore` and on the local test database.
 
 ## P6. Push notifications
 
@@ -261,6 +316,7 @@ Branch `feat/deploy`. Files: `deploy/`, `docs/DEPLOY.md`.
 
 - Write files and steps only. Do not connect to a server and do not handle a key.
 - `systemd` service for the API as a user without admin rights, Caddy for HTTPS, a firewall for SSH and HTTPS only (HTTP only if Caddy needs it for the certificate), SSH by key only, time zone `Asia/Dhaka`, install of `deploy/crontab`.
+- PostgreSQL 18 on the same machine. It listens on localhost only and its port stays closed in the firewall.
 - First step in `docs/DEPLOY.md`: check that DSE prices load from that server. Some sites block foreign addresses. If it fails, stop and choose another server before paying for a long period.
 - Include update, roll back, restore from backup, copy backups off the server, and an outside uptime check on `/health`.
 
@@ -281,4 +337,5 @@ Both humans, 5 trading days, DSE in `paper` with `paper_confirm` true. No task i
 - [ ] One backup restored
 - [ ] No secret in the repository history
 
-Infrastructure is finished when every box is ticked. A real broker and a strategy that passes come after that.
+Infrastructure is finished when every box is ticked. The fake-money run then goes on.
+Before real money: the lead sets `news_unchecked`, a strategy passes the backtest, and the real broker is connected.
