@@ -74,9 +74,9 @@ Ishfaq's own pull requests are reviewed by Raian, and Ishfaq merges them (see `d
 | --- | --- | --- |
 | Git, GitHub CLI (logged in as `raianrunam`, write access to the repo) | all | Done |
 | Python 3.13, `.venv`, `requirements.txt` | all | Done |
-| `config/approvals.json` (copy of `config/approvals.example.json`) | tests | **Raian copies it himself.** The repo's own rule stops the agent doing it. Without it, 1 of 17 tests errors |
-| Flutter | P3 | Not installed |
-| PostgreSQL 18 | P5 | Not installed |
+| `config/approvals.json` (copy of `config/approvals.example.json`) | tests | Done. Raian copied it himself, because the repo's own rule stops the agent doing it. All 17 tests pass |
+| Flutter | P3 | Not installed. Not needed yet. Run `flutter doctor` first when P3 starts. Flutter is not in winget, so it comes from Google's own install steps |
+| PostgreSQL 18 | P5 | Not installed. Not needed yet. Available as winget `PostgreSQL.PostgreSQL.18` (18.7). The installer asks for a superuser password, which Raian types himself. Ishfaq's `docs/DATABASE_SETUP.md` (written in L4) says how to create the databases |
 | Firebase project | P6 | Not created |
 | VPS and domain | P7 | Not bought. Ishfaq and the client decide who pays |
 
@@ -106,7 +106,7 @@ Not checked: Flutter packages and versions (P3 must read the current docs and pi
 
 | Task | Status | Pull request | Notes |
 | --- | --- | --- | --- |
-| Setup | Done except `approvals.json` | - | Working copy on latest `main` (commit 8fed847) |
+| Setup | Done. 17 of 17 tests pass on this PC | - | Working copy on latest `main` (commit 8fed847) |
 | This file and `docs/LEAD_SIDE.md` | Waiting for Raian's yes, then pull request | - | |
 | P1 | Not started | - | Waiting for Raian to name it. `docs/API.md` already has the new order fields, so P1 builds them |
 | P2 to P7 | Not started | - | |
