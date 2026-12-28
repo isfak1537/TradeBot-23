@@ -1,0 +1,37 @@
+MODES = ("off", "paper", "alert", "live")
+
+
+def live_checks(cfg, appr, records, strategy, h, plugin):
+    rep = records.latest_report(cfg["name"], strategy)
+    checks = []
+    if rep is None:
+        checks.append(("backtest passed", False, "no backtest report"))
+    elif rep["strategy_hash"] != h:
+        checks.append(("backtest passed", False, "strategy code changed since the last backtest"))
+    else:
+        checks.append(("backtest passed", rep["passed"], f"report of {rep['created']}: {'PASS' if rep['passed'] else 'FAIL'}"))
+    need = int(appr.get("paper_days_required", 20))
+    have = records.paper_day_count(cfg["name"], h)
+    checks.append(("paper run", have >= need, f"{have} of {need} days"))
+    ok = appr.get("client_approved") is True and float(appr.get("max_capital", 0)) > 0
+    checks.append(("client approval", ok, "approved with a capital limit" if ok else "client_approved and max_capital not set"))
+    checks.append(("legal opinion", appr.get("legal_ok") is True, "legal_ok is set" if appr.get("legal_ok") is True else "legal_ok not set"))
+    ok, why = plugin.live_ready()
+    checks.append(("order route and keys", ok, why))
+    ok = 0 < cfg.get("kill_drawdown", 0) < 1 and 0 < cfg.get("daily_loss_limit", 0) < 1 and cfg.get("max_positions", 0) > 0 and 0 < cfg.get("slot", 0) <= 1
+    checks.append(("limits armed", ok, "kill switch, daily loss limit, position limits set" if ok else "a limit is missing"))
+    return checks
+
+
+def resolve_mode(cfg, appr, records, strategy, h, plugin):
+    requested = cfg.get("mode", "off")
+    if requested not in MODES:
+        raise SystemExit(f"mode must be one of {MODES}, got '{requested}'")
+    if requested == "alert" and not plugin.supports_alert:
+        return "paper", [("alert mode", False, "this market has no alert mode")]
+    if requested != "live":
+        return requested, []
+    fails = [c for c in live_checks(cfg, appr, records, strategy, h, plugin) if not c[1]]
+    if not fails:
+        return "live", []
+    return ("alert" if plugin.supports_alert else "paper"), fails
