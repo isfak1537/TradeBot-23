@@ -41,12 +41,17 @@ class Records:
             return None
         return {"strategy_hash": row[0], "passed": bool(row[1]), "summary": json.loads(row[2]), "created": row[3]}
 
-    def get_state(self, market):
-        row = self.db.execute("SELECT json FROM state WHERE market=?", (market,)).fetchone()
+    def state_row(self, market, book):
+        """Each market has a paper book and a real book. Rows saved before the split are paper rows."""
+        return market if book == "paper" else f"{market}:{book}"
+
+    def get_state(self, market, book="paper"):
+        row = self.db.execute("SELECT json FROM state WHERE market=?", (self.state_row(market, book),)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def put_state(self, market, state):
-        self.db.execute("INSERT OR REPLACE INTO state (market, json, updated) VALUES (?,?,?)", (market, json.dumps(state), self.now()))
+    def put_state(self, market, state, book="paper"):
+        self.db.execute("INSERT OR REPLACE INTO state (market, json, updated) VALUES (?,?,?)",
+                        (self.state_row(market, book), json.dumps(state), self.now()))
         self.db.commit()
 
     def add_paper_day(self, market, h, date, equity):
@@ -57,7 +62,9 @@ class Records:
         return self.db.execute("SELECT COUNT(*) FROM paper_days WHERE market=? AND strategy_hash=?", (market, h)).fetchone()[0]
 
     def add_order(self, market, mode, fill):
-        key = f"{market}:{fill['date']}:{fill['symbol']}:{fill['side']}"
+        # alert and live share the real book, so they share one key: an order is recorded once across both.
+        mark = "" if mode == "paper" else "real:"
+        key = f"{market}:{mark}{fill['date']}:{fill['symbol']}:{fill['side']}"
         try:
             self.db.execute("INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?)",
                             (key, market, fill["date"], fill["symbol"], fill["side"], fill["qty"], fill["price"], mode, fill["reason"], self.now()))

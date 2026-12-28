@@ -1,6 +1,9 @@
+import contextlib
+import io
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -343,14 +346,14 @@ class TestCapitalLimitDaily(Base):
         text = self.run_day("alert", self.ready(5000), "2026-12-18")
         self.assertIn("mode ALERT", text)
         self.assertIn("BUY S11 (up to BDT 500.00): 20-day average crossed above 50-day", text)
-        self.assertEqual(self.rec.get_state("dse")["pending"][0]["amount"], 500)
+        self.assertEqual(self.rec.get_state("dse", "real")["pending"][0]["amount"], 500)
 
     def test_alert_shows_low_balance(self):
         text = self.run_day("alert", self.ready(100), "2026-12-18")
         self.assertIn("Suggested, low balance:", text)
         self.assertIn("  S11: 20-day average crossed above 50-day · one share BDT ", text)
         self.assertIn(", available BDT 10.00", text)
-        self.assertEqual(self.rec.get_state("dse")["pending"], [])
+        self.assertEqual(self.rec.get_state("dse", "real")["pending"], [])
 
     def test_paper_ignores_max_capital(self):
         other = Records(os.path.join(self.tmp, "records", "other.db"))
@@ -370,6 +373,168 @@ class TestCapitalLimitDaily(Base):
         self.assertEqual(len(pd.read_csv(os.path.join(out, "backtest_trades.csv"))), 131)
         self.assertAlmostEqual(float(curve["equity"].iloc[-1]), 97347.68458189923, places=4)
         self.assertIn("passed", s)
+
+
+class Script:
+    """Test double for the strategy: buys what is not held and sells what is held, when switched on."""
+
+    name = "sma_20_50"
+
+    def __init__(self):
+        self.buy, self.sell = True, False
+
+    def prepare(self, df):
+        return df.copy()
+
+    def signal(self, df, i, holding):
+        if holding:
+            return ("SELL", "test sell") if self.sell else None
+        return ("BUY", "test buy") if self.buy else None
+
+
+class TestSeparateBooks(Base):
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
+        with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w") as f:
+            json.dump([f"S{i:02d}" for i in range(30)], f)
+        self.rec.save_report("dse", "sma_20_50", self.h, True, {})
+        for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
+            self.rec.add_paper_day("dse", self.h, d, 100000)
+        self.script = Script()
+
+    def appr(self, limit=1000, **more):
+        return dict({"client_approved": True, "max_capital": limit, "paper_days_required": 3, "legal_ok": True}, **more)
+
+    def run_day(self, mode, day, appr=None, plugin=FakeLive):
+        """Returns (report, everything printed)."""
+        self.cfg["mode"] = mode
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            report = daily.run(self.cfg, appr or self.appr(), plugin(self.cfg), self.script, self.h, self.rec, today=day)
+        return report, out.getvalue()
+
+    def real(self):
+        return self.rec.get_state("dse", "real")
+
+    def buy_in_alert(self):
+        """Two orders of half the limit each, filled the next day."""
+        self.cfg["slot"] = 0.5
+        self.run_day("alert", "2026-12-14")
+        self.script.buy = False  # no further signals, so exactly these two are held
+        self.run_day("alert", "2026-12-15")
+        self.script.buy = True
+        held = self.real()["positions"]
+        self.assertEqual(len(held), 2)
+        return held
+
+    def put_real(self, positions):
+        self.rec.put_state("dse", {"cash": 100.0, "funded": 1000.0, "positions": positions}, "real")
+
+    HELD = {"S11": {"qty": 6, "px": 80.0, "d": "2026-12-01", "k": 0}, "S16": {"qty": 3, "px": 30.0, "d": "2026-12-01", "k": 0}}
+
+    def assert_warning(self, printed):
+        self.assertIn("NO sell signal", printed)
+        self.assertIn("  S11: 6", printed)
+        self.assertIn("  S16: 3", printed)
+
+    def test_paper_holdings_never_appear_in_the_real_book(self):
+        self.run_day("paper", "2026-12-14")
+        self.run_day("paper", "2026-12-15")
+        paper = self.rec.get_state("dse")
+        self.assertTrue(paper["positions"])
+        report, _ = self.run_day("alert", "2026-12-16", self.appr(5000))
+        self.assertIn("Open positions:\n  none", report)
+        self.assertEqual((self.real()["positions"], self.real()["cash"], self.real()["funded"]), ({}, 5000, 5000))
+        self.assertEqual(self.rec.get_state("dse"), paper)
+
+    def test_old_row_opens_as_the_paper_book(self):
+        db = os.path.join(self.tmp, "records", "old.db")
+        with contextlib.closing(sqlite3.connect(db)) as c, c:
+            c.execute("CREATE TABLE state (market TEXT PRIMARY KEY, json TEXT, updated TEXT)")
+            c.execute("INSERT INTO state VALUES ('dse', '{\"cash\": 123.0}', '2026-01-01T00:00:00')")
+        with contextlib.closing(Records(db)) as old:
+            self.assertEqual(old.get_state("dse"), {"cash": 123.0})
+            self.assertIsNone(old.get_state("dse", "real"))
+
+    def test_funded_goes_up_once_and_never_down(self):
+        self.script.buy = False
+        for day, limit, total in [("2026-12-14", 5000, 5000), ("2026-12-15", 3000, 5000),
+                                  ("2026-12-16", 5000, 5000), ("2026-12-17", 8000, 8000)]:
+            report, _ = self.run_day("alert", day, self.appr(limit))
+            s = self.real()
+            self.assertEqual((s["funded"], s["cash"], s["peak"], s["equity"]), (total,) * 4, day)
+            self.assertIn("change +0.00%", report)
+
+    def test_alert_shares_stay_in_live(self):
+        held = self.buy_in_alert()
+        report, printed = self.run_day("live", "2026-12-16")
+        self.assertIn("mode LIVE", report)
+        self.assertEqual(self.real()["positions"], held)
+        # They count against the limit: new buys fit in what is left of it, far less than a full order of 500.
+        left = 1000 - sum(p["qty"] * p["px"] for p in held.values()) * 1.004
+        offered = sum(o["amount"] for o in self.real()["pending"] if o["side"] == "BUY")
+        self.assertLess(left, 100)
+        self.assertLessEqual(offered, left + 1e-6)
+        self.assertIn("Suggested, low balance:", report)
+        self.assertNotIn("NO sell signal", printed)
+        self.script.buy, self.script.sell = False, True
+        self.run_day("live", "2026-12-17")
+        sells = {o["sym"] for o in self.real()["pending"] if o["side"] == "SELL"}
+        self.assertLessEqual(set(held), sells)
+
+    def test_live_falling_back_to_alert_keeps_the_shares(self):
+        held = self.buy_in_alert()
+        self.script.buy = False
+        report, printed = self.run_day("live", "2026-12-16", self.appr(legal_ok=False))
+        self.assertIn("mode ALERT", report)
+        self.assertEqual(self.real()["positions"], held)
+        self.assertNotIn("NO sell signal", printed)
+
+    def test_warning_after_a_refused_check(self):
+        self.put_real(self.HELD)
+        report, printed = self.run_day("alert", "2026-12-16", self.appr(client_approved=False))
+        self.assertIn("mode PAPER", report)
+        self.assert_warning(printed)
+
+    def test_warning_in_paper_also_when_the_day_was_already_processed(self):
+        self.put_real(self.HELD)
+        self.assert_warning(self.run_day("paper", "2026-12-16")[1])
+        report, printed = self.run_day("paper", "2026-12-16")
+        self.assertIsNone(report)
+        self.assert_warning(printed)
+
+    def test_off_prints_the_warning_and_does_nothing_else(self):
+        self.put_real(self.HELD)
+        before = self.real()
+        report, printed = self.run_day("off", "2026-12-16")
+        self.assertIsNone(report)
+        self.assert_warning(printed)
+        self.assertNotIn("Daily report", printed)
+        self.assertEqual(self.real(), before)
+        self.assertIsNone(self.rec.get_state("dse"))
+        self.assertEqual(self.rec.paper_day_count("dse", self.h), 3)
+
+    def test_no_warning_when_the_real_book_is_empty(self):
+        for empty in (False, True):
+            if empty:
+                self.put_real({})
+            for mode, day in [("off", "2026-12-14"), ("paper", "2026-12-15")]:
+                self.assertNotIn("NO sell signal", self.run_day(mode, day)[1])
+
+    def test_alert_run_adds_no_paper_day(self):
+        report, _ = self.run_day("alert", "2026-12-16")
+        self.assertIn("mode ALERT", report)
+        self.assertEqual(self.rec.paper_day_count("dse", self.h), 3)
+        self.run_day("paper", "2026-12-16")
+        self.assertEqual(self.rec.paper_day_count("dse", self.h), 4)
+
+    def test_order_recorded_once_across_alert_and_live(self):
+        f = {"date": "2026-12-10", "symbol": "AAA", "side": "BUY", "qty": 1, "price": 10.0, "reason": "x"}
+        self.assertTrue(self.rec.add_order("dse", "paper", f))
+        self.assertTrue(self.rec.add_order("dse", "alert", f))
+        self.assertFalse(self.rec.add_order("dse", "live", f))
+        self.assertEqual([r[0] for r in self.rec.db.execute("SELECT mode FROM orders ORDER BY mode")], ["alert", "paper"])
 
 
 if __name__ == "__main__":
