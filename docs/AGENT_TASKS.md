@@ -10,7 +10,7 @@ One task per session. The human reads the plan before the code and the diff befo
 | L1 | Client's capital limit | - | - |
 | L2 | Separate books | L1 | - |
 | L3 | Missed days | L2 | - |
-| L4 | Database tables | L3 | - |
+| L4 | PostgreSQL and its tables | L3 | PostgreSQL 18 on the Mac |
 | L5 | Stop flag and message outbox | L4 | - |
 | L6 | Broker place holder and fake broker | L4 | - |
 | L7 | Claude news, suggestion and decision rule | L5 | Claude API key |
@@ -21,7 +21,7 @@ One task per session. The human reads the plan before the code and the diff befo
 | P2 | Confirm, skip, stop on fake data | P1 | - |
 | P3 | App: first six screens | P2 | Flutter installed |
 | P4 | App: other screens | P3 | - |
-| P5 | Server on the real database | P2, L5 | - |
+| P5 | Server on the real database | P2, L5 | PostgreSQL 18 on the Windows PC |
 | P6 | Push notifications | P4, P5 | Firebase project |
 | P7 | Server machine | P5, L10 | VPS and domain |
 | J1 | Rehearsal, both of us | all | 5 trading days |
@@ -55,6 +55,7 @@ Build:
 - Save state per market and mode. Old rows become `paper` and stay readable.
 - A new `alert` or `live` book starts with cash equal to the client's `max_capital` and no holdings.
 - The `paper` book stays when a market moves to `alert` or `live`.
+- L4 moves storage to PostgreSQL, so keep the SQL change small.
 
 Done when: tests prove that paper holdings never appear in alert, and an old database still opens with its paper state.
 
@@ -74,11 +75,23 @@ Build:
 
 Done when: a run after three missed days gives the same cash, holdings and pending orders as four daily runs.
 
-## L4. Database tables
+## L4. PostgreSQL and its tables
 
-Branch `feat/database`. Files: `core/records.py`, `docs/DATA.md`, tests.
+Branch `feat/database`. Files: `core/records.py`, `core/migrations/`, `docs/DATA.md`, `docs/DATABASE_SETUP.md`, `requirements.txt`, `.env.example`, `.github/workflows/tests.yml`, `README.md`, tests.
 
-Build in SQLite, with a numbered migration list and a `schema_version`. Old databases upgrade without losing data. Use WAL and a busy timeout, because the bot and the server share the file.
+Move all storage from SQLite to PostgreSQL 18, then add the new tables. No SQLite code stays.
+
+- Use `psycopg` 3 with plain SQL, no ORM. Migrations are numbered SQL files, each applied once and in a transaction. `run.py migrate` applies them.
+- Move the tables that exist now (`reports`, `state`, `paper_days`, `orders`) as well. The old SQLite file holds only trial runs, so do not import it and do not delete it.
+- Money and prices are `numeric`, times are `timestamptz`, the book state is `jsonb`.
+- Three database users: an owner for migrations, one for the bot, one for the server. The server's user may write only the tables listed for it below. A test proves that it cannot change the book.
+- `.env.example` gets the empty names `DATABASE_URL`, `API_DATABASE_URL`, `MIGRATE_DATABASE_URL` and `TEST_DATABASE_URL`.
+- One daily run saves everything in one transaction, so a crash in the middle changes nothing.
+- With no connection the bot stops, says so and does nothing else.
+- `docs/DATABASE_SETUP.md`: install and create the databases on Mac and Windows. The human types the passwords.
+- Automatic tests: keep the check names `test (ubuntu-latest)` and `test (windows-latest)`, because `main` is locked to them. Database tests must run on Linux, and the Linux check fails if the database is missing. On Windows they may be skipped, with a clear message.
+
+New tables:
 
 | Table | Holds |
 | --- | --- |
@@ -97,7 +110,7 @@ Build in SQLite, with a numbered migration list and a `schema_version`. Old data
 - DSE and CSE trade Sunday to Thursday. `trade_date` is the next such day. Holidays are unknown, so `trade_date` is only a plan.
 - Write `docs/DATA.md`: each table, who writes it, who reads it. The server writes only `confirmations`, `flags`, `devices` and the signal state.
 
-Done when: tests cover a fresh database, an upgraded copy of today's database, a repeated write, and two connections writing at once.
+Done when: the backtest gives the same result as before the move, and tests cover an empty database, migrations run twice, a repeated write, two connections writing at once, a crash in the middle of a run, and the server user's limits.
 
 ## L5. Stop flag and message outbox
 
@@ -217,8 +230,8 @@ Done when: a daily paper run works on fixture data for both markets, and tests c
 Branch `feat/schedule`. Files: `run.py`, `core/`, `deploy/crontab`, tests.
 
 - `run.py watchdog <market>`: on a trading weekday, writes a `run_failed` message if no good run finished today.
-- `run.py backup`: safe SQLite copy into `backups/`, keeps 14, and checks the copy opens.
-- A lock stops two runs of the same market at once, on every system.
+- `run.py backup`: a `pg_dump` into `backups/`, keeps 14. It restores the new copy into a separate check database and compares row counts. A failed backup writes a `run_failed` message.
+- A PostgreSQL advisory lock stops two runs of the same market at once.
 - `deploy/crontab`, Dhaka time: daily 15:00, watchdog 15:30, news 09:30, Sunday to Thursday; backup 02:00 every day.
 
 Done when: tests cover a missing run, a failed run, a second run at the same time, and a restored backup.
@@ -281,9 +294,9 @@ Done when: widget tests cover each screen, an empty list, and `stopped` and `hal
 Branch `feat/api-database`. Files: `server/`, tests. Read `docs/DATA.md` first.
 
 - `TRADEBOT_DATA=real` uses the bot's database through `core/records.py`. Do not write SQL in `server/`.
-- The server writes only what `docs/DATA.md` allows. It never changes the book.
+- The server connects with its own database user from `API_DATABASE_URL` and writes only what `docs/DATA.md` allows. It never changes the book.
 
-Done when: the same tests pass on `FakeStore` and on a temporary real database.
+Done when: the same tests pass on `FakeStore` and on the local test database.
 
 ## P6. Push notifications
 
@@ -303,6 +316,7 @@ Branch `feat/deploy`. Files: `deploy/`, `docs/DEPLOY.md`.
 
 - Write files and steps only. Do not connect to a server and do not handle a key.
 - `systemd` service for the API as a user without admin rights, Caddy for HTTPS, a firewall for SSH and HTTPS only (HTTP only if Caddy needs it for the certificate), SSH by key only, time zone `Asia/Dhaka`, install of `deploy/crontab`.
+- PostgreSQL 18 on the same machine. It listens on localhost only and its port stays closed in the firewall.
 - First step in `docs/DEPLOY.md`: check that DSE prices load from that server. Some sites block foreign addresses. If it fails, stop and choose another server before paying for a long period.
 - Include update, roll back, restore from backup, copy backups off the server, and an outside uptime check on `/health`.
 

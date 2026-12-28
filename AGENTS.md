@@ -13,6 +13,13 @@ Read this file, `CONTRIBUTING.md`, `docs/API.md` and your task in `docs/AGENT_TA
 - Every market in `config/markets.json` stays `off` or `paper`. Never set `alert` or `live`.
 - Do not weaken a check in `core/gate.py`.
 
+## Database: PostgreSQL 18
+
+- The bot and the server share one PostgreSQL database, through `psycopg` 3 and plain SQL. SQL lives only in `core/records.py` and `core/migrations/`.
+- Until task L4 is merged, the code still uses SQLite. Do not add new SQLite features.
+- Connection details come from the environment, never from code. Values always go in as query parameters.
+- Tests may clear tables only in a database whose name ends in `_test`. Any other name stops the run.
+
 ## Safety rules that never change
 
 1. Claude (the news advisor) reports news in a fixed format and may add a short suggestion for the client to read.
@@ -27,7 +34,7 @@ Read this file, `CONTRIBUTING.md`, `docs/API.md` and your task in `docs/AGENT_TA
 - Never ask for, print, read, create or commit a real key, password or token.
 - Never open `.env`, `.tg` or a service-account file. Tell the human the exact name to fill in and stop there.
 - Add only empty names to `.env.example`.
-- Tests never use the network or a real key.
+- Tests never use the internet or a real key. The only service they may use is the local test database.
 
 ## Git
 
@@ -54,4 +61,4 @@ Tests, with the virtual environment's Python:
 
 If `config/approvals.json` is missing, copy it from `config/approvals.example.json`. Never commit it.
 Code must work on Linux, macOS and Windows: use `os.path` or `pathlib`, open text files with `encoding="utf-8"`,
-and close SQLite connections.
+and close database connections.
