@@ -82,7 +82,9 @@ Done when: a paper run after three missed days gives the same cash, holdings and
 
 ## L4. PostgreSQL and its tables
 
-Branch `feat/database`. Files: `core/records.py`, `core/migrations/`, `docs/DATA.md`, `docs/DATABASE_SETUP.md`, `requirements.txt`, `.env.example`, `.github/workflows/tests.yml`, `README.md`, tests.
+Two pull requests. Part 1, branch `feat/database`: the four existing tables, migrations, the three users, one transaction per run, the test setup, the setup guide and the automatic tests. Part 2, branch `feat/database-tables`: the new tables, `docs/DATA.md`, the capital limit from `capital_limits` and `run.py limit`.
+
+Files: `core/records.py`, `core/migrations/`, `docs/DATA.md`, `docs/DATABASE_SETUP.md`, `requirements.txt`, `.env.example`, `.github/workflows/tests.yml`, `README.md`, tests.
 
 Move all storage from SQLite to PostgreSQL 18, then add the new tables. No SQLite code stays.
 
@@ -95,6 +97,7 @@ Move all storage from SQLite to PostgreSQL 18, then add the new tables. No SQLit
 - With no connection the bot stops, says so and does nothing else.
 - `docs/DATABASE_SETUP.md`: install and create the databases on Mac and Windows. The human types the passwords.
 - Automatic tests: keep the check names `test (ubuntu-latest)` and `test (windows-latest)`, because `main` is locked to them. Database tests must run on Linux, and the Linux check fails if the database is missing. On Windows they may be skipped, with a clear message.
+- Tests may clear tables only in a database whose name both starts with `tradebot` and ends with `_test`. A test proves that `toyota_erp_test` is refused without connecting to it.
 
 New tables:
 
@@ -135,6 +138,7 @@ Branch `feat/stop-and-outbox`. Files: `core/daily.py`, `core/notify.py`, `run.py
 - Kinds: `new_order`, `answer_due`, `run_failed`, `loss_limit`, `order_filled`. Titles contain no amounts.
 - Remove all Telegram code, settings and README text.
 - Every `daily` run writes a `runs` row, also when it crashes, and updates the market's `safety` row.
+- The report and every message are written to `messages` in the same transaction as the run, so a crash after the save loses nothing.
 
 Done when: tests cover stop, the 30-second undo, a later resume, a resume from `halted` that does not halt again next day, and a crashing run, and a search for "telegram" finds nothing.
 

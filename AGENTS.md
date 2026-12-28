@@ -16,9 +16,9 @@ Read this file, `CONTRIBUTING.md`, `docs/API.md` and your task in `docs/AGENT_TA
 ## Database: PostgreSQL 18
 
 - The bot and the server share one PostgreSQL database, through `psycopg` 3 and plain SQL. SQL lives only in `core/records.py` and `core/migrations/`.
-- Until task L4 is merged, the code still uses SQLite. Do not add new SQLite features.
+- Setup is in `docs/DATABASE_SETUP.md`. Never connect to, change or drop a database or user that is not named `tradebot...`.
 - Connection details come from the environment, never from code. Values always go in as query parameters.
-- Tests may clear tables only in a database whose name ends in `_test`. Any other name stops the run.
+- Tests may clear tables only in a database whose name both starts with `tradebot` and ends with `_test`. Any other name stops the run.
 
 ## Safety rules that never change
 
@@ -57,8 +57,8 @@ Read this file, `CONTRIBUTING.md`, `docs/API.md` and your task in `docs/AGENT_TA
 
 Tests, with the virtual environment's Python:
 
-- Lead's Mac: `../.venv/bin/python -m unittest discover -s tests`
-- Windows: `.venv\Scripts\python -m unittest discover -s tests`
+- Lead's Mac: `TEST_DATABASE_URL=postgresql:///tradebot_test ../.venv/bin/python -m unittest discover -s tests`
+- Windows: `.venv\Scripts\python -m unittest discover -s tests` (database tests run only with `TEST_DATABASE_URL` set)
 
 If `config/approvals.json` is missing, copy it from `config/approvals.example.json`. Never commit it.
 Code must work on Linux, macOS and Windows: use `os.path` or `pathlib`, open text files with `encoding="utf-8"`,

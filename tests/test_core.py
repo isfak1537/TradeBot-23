@@ -3,7 +3,6 @@ import io
 import json
 import os
 import shutil
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -13,9 +12,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testdb  # noqa: E402
 from core import backtest, config, daily, gate, strategy as strat  # noqa: E402
 from core.book import Book  # noqa: E402
-from core.records import Records  # noqa: E402
 from plugins.local_bd import LocalBD  # noqa: E402
 
 REAL_ROOT = config.ROOT
@@ -56,14 +56,27 @@ class Base(unittest.TestCase):
         config.ROOT = self.tmp
         self.cfg = config.market("dse")
         self.cfg["cache_dir"] = "data/cache"
-        self.rec = Records(os.path.join(self.tmp, "records", "t.db"))
         self.st = strat.load("sma_20_50")
         self.h = strat.code_hash("sma_20_50")
 
     def tearDown(self):
-        self.rec.close()
         config.ROOT = REAL_ROOT
         shutil.rmtree(self.tmp)
+
+
+class DBBase(Base):
+    """For tests that save or read data. They need the PostgreSQL test database."""
+
+    def setUp(self):
+        testdb.need()
+        super().setUp()
+        self.rec = testdb.fresh()
+        self.addCleanup(self.rec.close)
+
+
+def setUpModule():
+    if testdb.WINDOWS and not testdb.URL:
+        print(testdb.SKIPPED, file=sys.stderr)
 
 
 class TestRules(Base):
@@ -79,6 +92,8 @@ class TestRules(Base):
         self.assertEqual(p.settle_days("2026-12-24"), 2)
         self.assertEqual(p.settle_days("2027-01-04"), 1)
 
+
+class TestBacktestSaved(DBBase):
     def test_backtest_holds_two_days_and_skips_funds(self):
         p = FakeBD(self.cfg)
         s = backtest.run(self.cfg, p, self.st, self.h, self.rec)
@@ -91,7 +106,7 @@ class TestRules(Base):
         self.assertEqual(self.rec.latest_report("dse", "sma_20_50")["strategy_hash"], self.h)
 
 
-class TestGate(Base):
+class TestGate(DBBase):
     def test_live_refused_for_local_without_api(self):
         self.cfg["mode"] = "live"
         mode, fails = gate.resolve_mode(self.cfg, config.approvals("dse"), self.rec, "sma_20_50", self.h, FakeBD(self.cfg))
@@ -167,13 +182,15 @@ class TestBook(Base):
         self.assertFalse(b.halted)
         self.assertTrue(any("Daily loss limit" in e for e in ev))
 
+
+class TestOrderRecord(DBBase):
     def test_duplicate_order_blocked(self):
         f = {"date": "2026-12-10", "symbol": "AAA", "side": "BUY", "qty": 1, "price": 10.0, "reason": "x"}
         self.assertTrue(self.rec.add_order("dse", "paper", f))
         self.assertFalse(self.rec.add_order("dse", "paper", f))
 
 
-class TestDaily(Base):
+class TestDaily(DBBase):
     def test_daily_paper_run(self):
         self.cfg["mode"] = "paper"
         os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
@@ -325,7 +342,7 @@ class TestCapitalLimit(Base):
         self.assertLessEqual(self.cost(fills[0]["qty"], fills[0]["price"]), 1000 - self.cost(8, 100.0))
 
 
-class TestCapitalLimitDaily(Base):
+class TestCapitalLimitDaily(DBBase):
     def setUp(self):
         super().setUp()
         os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
@@ -356,7 +373,7 @@ class TestCapitalLimitDaily(Base):
         self.assertEqual(self.rec.get_state("dse", "real")["pending"], [])
 
     def test_paper_ignores_max_capital(self):
-        other = Records(os.path.join(self.tmp, "records", "other.db"))
+        other = testdb.fresh("tradebot_other")
         self.addCleanup(other.close)
         plain = self.run_day("paper", {}, "2026-12-18")
         limited = self.run_day("paper", {"max_capital": 100}, "2026-12-18", other)
@@ -364,7 +381,6 @@ class TestCapitalLimitDaily(Base):
         self.assertEqual(self.rec.get_state("dse"), other.get_state("dse"))
         self.assertNotIn("low balance", plain)
         self.assertNotIn("amount", self.rec.get_state("dse")["pending"][0])
-        other.close()  # before tearDown: Windows cannot delete an open database
 
     def test_backtest_result_is_unchanged(self):
         s = backtest.run(self.cfg, FakeBD(self.cfg), self.st, self.h, self.rec)
@@ -392,7 +408,7 @@ class Script:
         return ("BUY", "test buy") if self.buy else None
 
 
-class TestSeparateBooks(Base):
+class TestSeparateBooks(DBBase):
     def setUp(self):
         super().setUp()
         os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
@@ -447,15 +463,6 @@ class TestSeparateBooks(Base):
         self.assertIn("Open positions:\n  none", report)
         self.assertEqual((self.real()["positions"], self.real()["cash"], self.real()["funded"]), ({}, 5000, 5000))
         self.assertEqual(self.rec.get_state("dse"), paper)
-
-    def test_old_row_opens_as_the_paper_book(self):
-        db = os.path.join(self.tmp, "records", "old.db")
-        with contextlib.closing(sqlite3.connect(db)) as c, c:
-            c.execute("CREATE TABLE state (market TEXT PRIMARY KEY, json TEXT, updated TEXT)")
-            c.execute("INSERT INTO state VALUES ('dse', '{\"cash\": 123.0}', '2026-01-01T00:00:00')")
-        with contextlib.closing(Records(db)) as old:
-            self.assertEqual(old.get_state("dse"), {"cash": 123.0})
-            self.assertIsNone(old.get_state("dse", "real"))
 
     def test_funded_goes_up_once_and_never_down(self):
         self.script.buy = False
@@ -534,7 +541,7 @@ class TestSeparateBooks(Base):
         self.assertTrue(self.rec.add_order("dse", "paper", f))
         self.assertTrue(self.rec.add_order("dse", "alert", f))
         self.assertFalse(self.rec.add_order("dse", "live", f))
-        self.assertEqual([r[0] for r in self.rec.db.execute("SELECT mode FROM orders ORDER BY mode")], ["alert", "paper"])
+        self.assertEqual(sorted(o[5] for o in self.rec.orders("dse")), ["alert", "paper"])
 
 
 class TrimmedBD(FakeLive):
@@ -599,7 +606,7 @@ class TaggedBD(FakeLive):
         return data
 
 
-class TestMissedDays(Base):
+class TestMissedDays(DBBase):
     def setUp(self):
         super().setUp()
         os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
@@ -620,7 +627,7 @@ class TestMissedDays(Base):
         return report, out.getvalue()
 
     def orders(self, rec=None):
-        return (rec or self.rec).db.execute("SELECT date, symbol, side, qty FROM orders ORDER BY date, symbol").fetchall()
+        return [o[:4] for o in (rec or self.rec).orders("dse")]
 
     def close_on(self, sym, day="2026-12-14", plugin=FakeLive):
         df = plugin(self.cfg).load_history("2024-01-01", day, symbols=[sym])[sym]
@@ -644,7 +651,7 @@ class TestMissedDays(Base):
         return {"sym": sym, "side": "SELL", "why": why}
 
     def test_catch_up_equals_daily_runs(self):
-        other = Records(os.path.join(self.tmp, "records", "other.db"))
+        other = testdb.fresh("tradebot_other")
         with contextlib.closing(other):
             other.save_report("dse", "sma_20_50", self.h, True, {})
             for first, last in [("2026-09-01", "2026-12-18"), ]:

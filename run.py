@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import backtest, config, daily, gate, strategy as strat  # noqa: E402
-from core.records import Records  # noqa: E402
+from core.records import Records, migrate  # noqa: E402
 
 
 def setup(market):
@@ -21,9 +21,13 @@ def setup(market):
 
 def main():
     ap = argparse.ArgumentParser(description="Multi-market trading bot")
-    ap.add_argument("command", choices=["backtest", "daily", "checks", "status"])
+    ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate"])
     ap.add_argument("market", nargs="?")
     a = ap.parse_args()
+    if a.command == "migrate":
+        done = migrate()
+        print(f"Applied migrations: {', '.join(map(str, done))}" if done else "The database is already up to date")
+        return
     rec = Records()
     if a.command == "status":
         for m in config.markets():
