@@ -1,3 +1,269 @@
-# API
+# TradeBot-23 API
 
-App and server follow this file. Change it only in a PR both of us approve.
+The app and the server both follow this file. Change it only in a PR we both approve.
+
+## Rules
+
+- Every path starts with `/v1`, except `/health`.
+- Every path except `/v1/login` and `/health` needs the header `Authorization: Bearer <token>`.
+- Dates are `YYYY-MM-DD`. Times are ISO 8601 with an offset, for example `2026-12-28T15:02:00+06:00`.
+- Money and prices are numbers in the market's `currency`. Quantities are whole numbers for shares.
+- Markets: `dse`, `cse`, `binance`, `us`. Modes: `off`, `paper`, `alert`, `live`.
+- All example values below are made up.
+
+The API must never let the app switch a market to `live`, change a loss limit, or read or write any API key.
+
+## Errors
+
+Every error uses the same shape:
+
+```json
+{"error": {"code": "not_found", "message": "Order not found"}}
+```
+
+| Status | Code | When |
+| --- | --- | --- |
+| 401 | `unauthorized` | Token missing, wrong or expired |
+| 404 | `not_found` | No such item |
+| 409 | `not_allowed` | The order or market state does not allow it |
+| 422 | `invalid` | A field is missing or wrong |
+| 429 | `too_many_attempts` | Too many failed logins |
+
+## Order states
+
+| State | Meaning |
+| --- | --- |
+| `waiting` | Shown in the app, no answer yet |
+| `placed` | Client placed it at the broker, not filled yet |
+| `filled` | Client gave the real quantity and price, full or partial |
+| `skipped` | Client did not place it |
+| `expired` | The trading day ended with no answer. The bot treats it as not bought or sold |
+
+Only `filled` changes the holdings. A client who forgot to answer can still send `filled` for a `skipped` or `expired` order.
+
+## Paths
+
+### GET /health
+
+No login. Returns no private data.
+
+```json
+{"ok": true, "time": "2026-12-28T15:02:00+06:00"}
+```
+
+### POST /v1/login
+
+```json
+{"username": "client", "password": "example-only"}
+```
+
+```json
+{"token": "example-token", "expires_at": "2026-12-28T23:00:00+06:00"}
+```
+
+### GET /v1/home
+
+`last_run.ok` is `false` when the bot failed. The app must show `last_run.finished_at` so old data never looks new.
+
+```json
+{
+  "markets": [
+    {
+      "market": "dse",
+      "currency": "BDT",
+      "mode": "paper",
+      "stopped": false,
+      "halted": false,
+      "prices_date": "2026-12-28",
+      "value": 100450.0,
+      "cash": 80250.0,
+      "change_pct": 0.45,
+      "orders_waiting": 1,
+      "last_run": {"ok": true, "finished_at": "2026-12-28T15:02:00+06:00", "message": ""}
+    }
+  ]
+}
+```
+
+`stopped` means the client pressed Stop. `halted` means the bot hit its 20% loss limit.
+
+### GET /v1/orders
+
+Optional filters: `market`, `date`, `state`.
+
+```json
+{
+  "orders": [
+    {
+      "id": "dse-2026-12-29-GP-BUY",
+      "market": "dse",
+      "currency": "BDT",
+      "trade_date": "2026-12-29",
+      "symbol": "GP",
+      "side": "BUY",
+      "suggested_qty": 30,
+      "last_close": 330.0,
+      "state": "waiting",
+      "filled_qty": 0,
+      "filled_price": null,
+      "news_result": "warn"
+    }
+  ]
+}
+```
+
+`news_result` is `buy`, `warn`, `block` or `sell`. A `block` order is listed for information only and cannot be confirmed.
+
+### GET /v1/orders/{id}
+
+Same fields as above, plus the reason and the news behind it.
+
+```json
+{
+  "id": "dse-2026-12-29-GP-BUY",
+  "market": "dse",
+  "currency": "BDT",
+  "trade_date": "2026-12-29",
+  "symbol": "GP",
+  "side": "BUY",
+  "suggested_qty": 30,
+  "last_close": 330.0,
+  "state": "waiting",
+  "filled_qty": 0,
+  "filled_price": null,
+  "news_result": "warn",
+  "reason": "20-day average crossed above 50-day",
+  "news_reason": "Example headline",
+  "news_checked": true,
+  "news": [
+    {
+      "headline": "Example headline",
+      "event": "earnings",
+      "direction": "bad",
+      "url": "https://example.com/news/1",
+      "published": "2026-12-27"
+    }
+  ]
+}
+```
+
+### POST /v1/orders/{id}/confirm
+
+Client placed the order, not filled yet:
+
+```json
+{"state": "placed"}
+```
+
+Client bought or sold:
+
+```json
+{"state": "filled", "qty": 30, "price": 331.5}
+```
+
+`qty` is the total filled so far and `price` is its average price. A new call replaces the earlier values and never adds to them, so sending the same call twice is safe. Returns the full order. Returns 409 for a `block` order.
+
+### POST /v1/orders/{id}/skip
+
+```json
+{"reason": "Price moved too much"}
+```
+
+Returns the full order. Returns 409 if the order is already `filled`.
+
+### POST /v1/stop and POST /v1/resume
+
+`market` is one market or `all`.
+
+```json
+{"market": "dse"}
+```
+
+```json
+{"market": "dse", "stopped": true}
+```
+
+Stop blocks new buys only. It sells nothing, and sell signals still appear. Resume returns 409 when `halted` is true: that needs a person on the server.
+
+### GET /v1/positions
+
+Optional filter: `market`.
+
+```json
+{
+  "positions": [
+    {
+      "market": "dse",
+      "currency": "BDT",
+      "symbol": "GP",
+      "qty": 30,
+      "avg_price": 331.5,
+      "last_close": 335.0,
+      "bought_on": "2026-12-29",
+      "profit": 105.0,
+      "sell_signal": false
+    }
+  ]
+}
+```
+
+`profit` is before fees.
+
+### GET /v1/news
+
+Optional filters: `market`, `symbol`.
+
+```json
+{
+  "news": [
+    {
+      "market": "dse",
+      "symbol": "GP",
+      "headline": "Example headline",
+      "event": "earnings",
+      "direction": "bad",
+      "url": "https://example.com/news/1",
+      "published": "2026-12-27",
+      "checked_at": "2026-12-28T15:01:00+06:00"
+    }
+  ]
+}
+```
+
+`event`: `trading_halt`, `z_category`, `regulator_action`, `audit_problem`, `default_or_fraud`, `earnings`, `dividend`, `other`.
+`direction`: `good`, `bad`, `neutral`.
+
+### GET /v1/results?market=dse
+
+```json
+{
+  "market": "dse",
+  "currency": "BDT",
+  "mode": "paper",
+  "start_value": 100000.0,
+  "value": 100450.0,
+  "change_pct": 0.45,
+  "trades": 4,
+  "wins": 1,
+  "max_drawdown_pct": -1.2,
+  "paper_days": 6,
+  "paper_days_required": 20,
+  "backtest_passed": false,
+  "curve": [
+    {"date": "2026-12-27", "with_news": 100200.0, "without_news": 100150.0},
+    {"date": "2026-12-28", "with_news": 100450.0, "without_news": 100300.0}
+  ]
+}
+```
+
+### POST /v1/devices
+
+Registers a phone for notifications. `installation_id` comes from Firebase.
+
+```json
+{"installation_id": "example-id", "platform": "android"}
+```
+
+```json
+{"registered": true}
+```
