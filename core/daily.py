@@ -1,10 +1,21 @@
 import json
+import math
 import os
 from datetime import date, timedelta
 
 from core import alerts, gate
 from core.book import Book
 from core.config import path
+
+
+def money_down(x):
+    """Two decimals, rounded down, so a shown amount is never more than the bot allows."""
+    return f"{math.floor(x * 100 + 1e-6) / 100:,.2f}"
+
+
+def order_line(o, currency):
+    amount = f" (up to {currency} {money_down(o['amount'])})" if "amount" in o else ""
+    return f"  {o['side']} {o['sym']}{amount}: {o['why']}"
 
 
 def run(cfg, appr, plugin, strategy, h, records, today=None):
@@ -34,7 +45,9 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
         alerts.send("\n".join(lines + [f"Data check FAILED: only {have}/{len(universe)} shares have data for {latest}. Bot did nothing today."]))
         return None
     state = records.get_state(cfg["name"])
-    book = Book(cfg, plugin, state)
+    # The client's limit applies to real money only. Paper and backtest run without it.
+    limit = float(appr["max_capital"]) if mode in ("alert", "live") else None
+    book = Book(cfg, plugin, state, limit=limit)
     if latest <= book.last_date:
         print(f"[{name}] already processed {book.last_date}; run again after the next close")
         return None
@@ -51,7 +64,13 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
         lines += ["", "Today:"] + [f"  {e}" for e in events]
     action = "Place at the next open" if mode == "alert" else "Simulated at the next open"
     lines += ["", f"Orders for the next trading day ({action}):"]
-    lines += [f"  {o['side']} {o['sym']}: {o['why']}" for o in book.pending] or ["  none"]
+    # An amount saved by an alert run means nothing in a later paper run, so it is not shown there.
+    shown = book.pending if limit is not None else [{k: v for k, v in o.items() if k != "amount"} for o in book.pending]
+    lines += [order_line(o, cfg["currency"]) for o in shown] or ["  none"]
+    if book.low_balance:
+        lines += ["", "Suggested, low balance:"]
+        lines += [f"  {x['sym']}: {x['why']} · one share {cfg['currency']} {x['cost']:,.2f}, "
+                  f"available {cfg['currency']} {money_down(x['available'])}" for x in book.low_balance]
     lines += ["", "Open positions:"]
     lines += [f"  {k}: {p['qty']} @ {p['px']:.2f} (now {book.last_close.get(k, p['px']):.2f})" for k, p in book.positions.items()] or ["  none"]
     eq = book.equity_prev
