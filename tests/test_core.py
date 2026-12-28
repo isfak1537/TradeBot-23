@@ -361,6 +361,7 @@ class TestCapitalLimitDaily(Base):
         self.assertEqual(self.rec.get_state("dse"), other.get_state("dse"))
         self.assertNotIn("low balance", plain)
         self.assertNotIn("amount", self.rec.get_state("dse")["pending"][0])
+        other.close()  # before tearDown: Windows cannot delete an open database
 
     def test_backtest_result_is_unchanged(self):
         s = backtest.run(self.cfg, FakeBD(self.cfg), self.st, self.h, self.rec)
