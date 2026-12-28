@@ -537,5 +537,262 @@ class TestSeparateBooks(Base):
         self.assertEqual([r[0] for r in self.rec.db.execute("SELECT mode FROM orders ORDER BY mode")], ["alert", "paper"])
 
 
+class TrimmedBD(FakeLive):
+    """Like the real sources: returns nothing before the requested start."""
+
+    def load_history(self, start, end, symbols=None, use_cache=True):
+        return {s: df[df["date"] >= start].reset_index(drop=True) for s, df in super().load_history(start, end, symbols).items()}
+
+
+class HoleBD(FakeLive):
+    """On the dates in `holes` only five shares have data, so the data check fails."""
+
+    holes = ()
+
+    def load_history(self, start, end, symbols=None, use_cache=True):
+        data = super().load_history(start, end, symbols)
+        keep = set(sorted(data)[:5])
+        return {s: df if s in keep else df[~df["date"].isin(self.holes)].reset_index(drop=True) for s, df in data.items()}
+
+
+class CrashBD(FakeLive):
+    """All prices halve from 2026-12-15. Shares in `locked_first` are locked at the lower limit that day."""
+
+    locked_first = ()
+
+    def load_history(self, start, end, symbols=None, use_cache=True):
+        data = super().load_history(start, end, symbols)
+        for s, df in data.items():
+            after = df["date"] >= "2026-12-15"
+            for c in ["open", "high", "low", "close"]:
+                df.loc[after, c] *= 0.5
+                # no random locked days in the tested week
+                df.loc[(df["date"] >= "2026-12-14") & (c == "high"), c] *= 1.001
+            if s in self.locked_first:
+                day = df["date"] == "2026-12-15"
+                for c in ["open", "high", "low"]:
+                    df.loc[day, c] = df.loc[day, "close"]
+        return data
+
+
+class DatedScript(Script):
+    """Sells a held share on the dates given for it; buys on the dates in `buys`."""
+
+    def __init__(self, sells=None, buys=()):
+        self.sells, self.buys = sells or {}, buys
+
+    def signal(self, df, i, holding):
+        d, sym = df.index[i], df["sym"].iloc[i]
+        if holding:
+            return ("SELL", "test sell") if d in self.sells.get(sym, ()) else None
+        return ("BUY", "test buy") if (sym, d) in self.buys else None
+
+    def prepare(self, df):
+        return df.assign(sym=df.attrs["sym"])
+
+
+class TaggedBD(FakeLive):
+    def load_history(self, start, end, symbols=None, use_cache=True):
+        data = super().load_history(start, end, symbols)
+        for s, df in data.items():
+            df.attrs["sym"] = s
+        return data
+
+
+class TestMissedDays(Base):
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
+        with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w") as f:
+            json.dump([f"S{i:02d}" for i in range(30)], f)
+        self.rec.save_report("dse", "sma_20_50", self.h, True, {})
+        for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
+            self.rec.add_paper_day("dse", "oldhash", d, 100000)
+            self.rec.add_paper_day("dse", self.h, d, 100000)
+
+    def run_day(self, day, mode="paper", plugin=FakeLive, script=None, rec=None):
+        """Returns (report, everything printed)."""
+        self.cfg["mode"] = mode
+        appr = {"client_approved": True, "max_capital": 1000, "paper_days_required": 3, "legal_ok": True}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            report = daily.run(self.cfg, appr, plugin(self.cfg), script or self.st, self.h, rec or self.rec, today=day)
+        return report, out.getvalue()
+
+    def orders(self, rec=None):
+        return (rec or self.rec).db.execute("SELECT date, symbol, side, qty FROM orders ORDER BY date, symbol").fetchall()
+
+    def close_on(self, sym, day="2026-12-14", plugin=FakeLive):
+        df = plugin(self.cfg).load_history("2024-01-01", day, symbols=[sym])[sym]
+        return float(df["close"].iloc[-1])
+
+    def seed(self, book, held, pending=(), last="2026-12-14", halted=False, cash=0.0):
+        """A saved book holding `held` shares, each worth about 500 at the last close."""
+        positions, last_close = {}, {}
+        for s in held:
+            last_close[s] = self.close_on(s)
+            positions[s] = {"qty": max(1, int(500 / last_close[s])), "px": last_close[s], "d": "2026-12-01", "k": 0}
+        value = cash + sum(p["qty"] * last_close[s] for s, p in positions.items())
+        state = {"cash": cash, "peak": value, "equity": value, "halted": halted, "positions": positions,
+                 "pending": list(pending), "last_close": last_close, "k": 5, "last_date": last}
+        if book == "real":
+            state["funded"] = 1000.0
+        self.rec.put_state("dse", state, book)
+        return state
+
+    def sell(self, sym, why="test sell"):
+        return {"sym": sym, "side": "SELL", "why": why}
+
+    def test_catch_up_equals_daily_runs(self):
+        other = Records(os.path.join(self.tmp, "records", "other.db"))
+        with contextlib.closing(other):
+            other.save_report("dse", "sma_20_50", self.h, True, {})
+            for first, last in [("2026-09-01", "2026-12-18"), ]:
+                for d in pd.bdate_range(first, last).strftime("%Y-%m-%d"):
+                    self.run_day(d)
+                self.run_day(first, rec=other)
+                self.run_day(last, rec=other)
+            self.assertGreater(len(self.orders()), 10)
+            self.assertEqual(other.get_state("dse"), self.rec.get_state("dse"))
+            self.assertEqual(self.orders(other), self.orders())
+
+    def test_three_missed_days_are_named_in_one_report(self):
+        self.run_day("2026-12-14")
+        report, _ = self.run_day("2026-12-18")
+        self.assertEqual(report.count("Daily report"), 1)
+        self.assertIn("Caught up 4 dates: 2026-12-15, 2026-12-16, 2026-12-17, 2026-12-18", report)
+
+    def test_new_book_takes_the_newest_date_only(self):
+        report, _ = self.run_day("2026-12-18")
+        self.assertEqual(self.rec.get_state("dse")["k"], 0)
+        self.assertNotIn("Caught up", report)
+
+    def test_failed_middle_date_is_reported_and_skipped(self):
+        self.run_day("2026-12-14", plugin=HoleBD)
+        HoleBD.holes = ("2026-12-16",)
+        self.addCleanup(setattr, HoleBD, "holes", ())
+        report, _ = self.run_day("2026-12-18", plugin=HoleBD)
+        self.assertIn("Data check FAILED for 2026-12-16: only 5/30 shares have data. Date skipped.", report)
+        self.assertIn("Caught up 3 dates: 2026-12-15, 2026-12-17, 2026-12-18", report)
+        self.assertEqual(self.rec.get_state("dse")["k"], 3)
+
+    def test_failed_newest_date_is_tried_again(self):
+        self.run_day("2026-12-14", plugin=HoleBD)
+        HoleBD.holes = ("2026-12-18",)
+        self.addCleanup(setattr, HoleBD, "holes", ())
+        report, _ = self.run_day("2026-12-18", plugin=HoleBD)
+        self.assertIn("Data check FAILED for 2026-12-18", report)
+        self.assertEqual(self.rec.get_state("dse")["last_date"], "2026-12-17")
+        HoleBD.holes = ()
+        self.run_day("2026-12-18", plugin=HoleBD)
+        self.assertEqual(self.rec.get_state("dse")["last_date"], "2026-12-18")
+
+    def test_paper_day_line(self):
+        report, _ = self.run_day("2026-12-17")
+        self.assertIn("\nPaper day 4 of 3\n", report)
+        report, _ = self.run_day("2026-12-19")  # Saturday: the newest prices are of Friday
+        self.assertIn("\nNot counted as a paper day: prices are of 2026-12-18\n", report)
+        self.assertEqual(self.rec.paper_day_count("dse", self.h), 4)
+
+    def test_caught_up_dates_are_not_paper_days(self):
+        self.run_day("2026-12-14")
+        self.run_day("2026-12-18")
+        self.assertEqual(self.rec.paper_day_count("dse", self.h), 5)
+
+    def test_real_book_does_not_fill_an_order_never_received(self):
+        self.seed("real", [], cash=1000.0)
+        script = DatedScript(buys={("S00", "2026-12-15")})
+        report, _ = self.run_day("2026-12-18", "alert", TaggedBD, script)
+        self.assertEqual(self.rec.get_state("dse", "real")["positions"], {})
+        self.assertEqual(self.orders(), [])
+        self.assertIn("Not sent to you", report)
+        self.assertIn("  2026-12-15 BUY S00: test buy", report)
+
+    def test_missed_sells_say_whether_they_still_hold(self):
+        self.seed("real", ["S00", "S01"])
+        script = DatedScript(sells={"S00": ("2026-12-15", "2026-12-18"), "S01": ("2026-12-15",)})
+        report, _ = self.run_day("2026-12-18", "alert", TaggedBD, script)
+        self.assertIn("  2026-12-15 SELL S00: test sell · signalled again below", report)
+        self.assertIn("  2026-12-15 SELL S01: test sell · its rule no longer holds", report)
+        self.assertEqual(set(self.rec.get_state("dse", "real")["positions"]), {"S00", "S01"})
+        self.assertEqual([o["sym"] for o in self.rec.get_state("dse", "real")["pending"]], ["S00"])
+
+    def test_sell_received_before_the_pause_still_fills(self):
+        self.seed("real", ["S00"], [self.sell("S00")])
+        self.run_day("2026-12-17", "alert", script=DatedScript(), plugin=TaggedBD)
+        self.assertEqual(self.rec.get_state("dse", "real")["positions"], {})
+        self.assertEqual([o[:3] for o in self.orders()], [("2026-12-15", "S00", "SELL")])
+
+    def test_kill_switch_on_a_missed_day_waits_until_the_client_has_seen_it(self):
+        before = self.seed("real", ["S00", "S01"])
+        report, _ = self.run_day("2026-12-17", "alert", CrashBD)
+        s = self.rec.get_state("dse", "real")
+        self.assertTrue(s["halted"])
+        self.assertEqual(s["positions"], before["positions"])
+        self.assertEqual(self.orders(), [])
+        self.assertEqual(sorted(o["sym"] for o in s["pending"]), ["S00", "S01"])
+        self.assertIn("  SELL S00: kill switch", report)
+        self.assertIn("  SELL S01: kill switch", report)
+        self.run_day("2026-12-18", "alert", CrashBD)
+        self.assertEqual(self.rec.get_state("dse", "real")["positions"], {})
+        self.assertEqual([o[:2] for o in self.orders()], [("2026-12-18", "S00"), ("2026-12-18", "S01")])
+
+    def test_received_sell_survives_a_kill_switch_on_a_missed_day(self):
+        self.seed("real", ["S00", "S01"], [self.sell("S00")])
+        CrashBD.locked_first = ("S00",)
+        self.addCleanup(setattr, CrashBD, "locked_first", ())
+        self.run_day("2026-12-17", "alert", CrashBD)
+        s = self.rec.get_state("dse", "real")
+        self.assertEqual(set(s["positions"]), {"S01"})
+        self.assertEqual([o[:3] for o in self.orders()], [("2026-12-16", "S00", "SELL")])
+        self.assertEqual(s["pending"], [{"sym": "S01", "side": "SELL", "why": "kill switch"}])
+
+    def test_long_gap_stops_the_real_book_and_names_its_shares(self):
+        before = self.seed("real", ["S00"], last="2026-07-15")
+        report, printed = self.run_day("2026-12-18", "alert", TrimmedBD)
+        self.assertIsNone(report)
+        self.assertIn("gap is too long", printed)
+        self.assertIn(f"  S00: {before['positions']['S00']['qty']}", printed)
+        self.assertIn("NO sell signal", printed)
+        self.assertEqual(self.rec.get_state("dse", "real"), before)
+
+    def quiet(self):
+        """A strategy that gives no signals."""
+        script = Script()
+        script.buy = False
+        return script
+
+    def test_long_gap_with_an_empty_real_book_continues(self):
+        self.seed("real", [], last="2026-07-15", cash=1000.0)
+        report, _ = self.run_day("2026-12-18", "alert", TrimmedBD, self.quiet())
+        self.assertIn("gap is too long", report)
+        s = self.rec.get_state("dse", "real")
+        self.assertEqual((s["last_date"], s["cash"], s["funded"], s["positions"]), ("2026-12-18", 1000.0, 1000.0, {}))
+
+    def test_long_gap_names_each_buy_it_drops_from_the_real_book(self):
+        buys = [{"sym": s, "side": "BUY", "why": "test buy", "amount": 100.0} for s in ("S00", "S01")]
+        self.seed("real", [], buys, last="2026-07-15", cash=1000.0)
+        report, _ = self.run_day("2026-12-18", "alert", TrimmedBD, self.quiet())
+        for s in ("S00", "S01"):
+            self.assertIn(f"  BUY {s}: sent before the pause. The bot does not count it as bought. "
+                          "If you did buy it, tell the lead.", report)
+        state = self.rec.get_state("dse", "real")
+        self.assertEqual((state["pending"], state["positions"]), ([], {}))
+        self.assertEqual(self.orders(), [])
+
+    def test_long_gap_in_paper_keeps_sells_drops_buys_and_continues(self):
+        buy = {"sym": "S01", "side": "BUY", "why": "test buy"}
+        self.seed("paper", ["S00"], [self.sell("S00", "kill switch"), buy], last="2026-07-15", halted=True)
+        state = self.rec.get_state("dse")
+        state["positions"]["S00"]["k"] = state["k"]  # bought on the last processed date
+        self.rec.put_state("dse", state)
+        report, _ = self.run_day("2026-12-18", plugin=TrimmedBD)
+        s = self.rec.get_state("dse")
+        self.assertIn("gap is too long", report)
+        self.assertEqual((s["positions"], s["pending"], s["last_date"]), ({}, [], "2026-12-18"))
+        self.assertEqual([o[:3] for o in self.orders()], [("2026-12-18", "S00", "SELL")])
+        self.assertGreater(s["cash"], 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

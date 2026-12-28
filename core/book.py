@@ -102,7 +102,7 @@ class Book:
         if not self.halted and equity <= self.peak * (1 - cfg["kill_drawdown"]):
             self.halted = True
             self.pending = [{"sym": s, "side": "SELL", "why": "kill switch"} for s in self.positions]
-            events.append(f"KILL SWITCH: value {equity:,.0f} is {cfg['kill_drawdown'] * 100:.0f}% below peak; selling everything")
+            events.append(f"KILL SWITCH: value {equity:,.0f} is {cfg['kill_drawdown'] * 100:.0f}% below peak; all shares are now on the sell list")
         self.equity_prev = equity
         if self.halted:
             return fills, trades, events
