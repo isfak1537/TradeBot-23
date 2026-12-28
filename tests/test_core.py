@@ -190,5 +190,186 @@ class TestDaily(Base):
         self.assertIsNone(daily.run(self.cfg, {}, FakeBD(self.cfg), self.st, self.h, self.rec, today="2026-12-17"))
 
 
+class AlwaysBuy:
+    """Test double: a buy signal on every share that is not held."""
+
+    def signal(self, df, i, holding):
+        return None if holding else ("BUY", "test signal")
+
+
+class TestCapitalLimit(Base):
+    FEE = 0.004
+
+    def book(self, limit, held=None, pending=(), equity=100000.0, cash=100000.0):
+        positions = {s: {"qty": q, "px": px, "d": "2026-12-01", "k": 0} for s, (q, px) in (held or {}).items()}
+        state = {"cash": cash, "peak": equity, "equity": equity, "k": 5, "positions": positions,
+                 "pending": [dict(o) for o in pending], "last_close": {s: p["px"] for s, p in positions.items()}}
+        return Book(self.cfg, FakeBD(self.cfg), state, limit=limit)
+
+    def step(self, book, prices, d="2026-12-10"):
+        """prices: {symbol: close} or {symbol: (open, close)}."""
+        rows = {s: (v if isinstance(v, tuple) else (v, v)) for s, v in prices.items()}
+        frames = {s: pd.DataFrame({"open": [o], "high": [max(o, c) + 1], "low": [min(o, c) - 1], "close": [c]}, index=[d])
+                  for s, (o, c) in rows.items()}
+        return book.step(d, {s: f.loc[d] for s, f in frames.items()}, frames, list(rows), AlwaysBuy())
+
+    def cost(self, qty, price):
+        return qty * price * (1 + self.FEE)
+
+    def buys(self, book):
+        return [o for o in book.pending if o["side"] == "BUY"]
+
+    def test_limit_far_below_start_cash(self):
+        b = self.book(5000)
+        prices = {f"S{i:02d}": 10.0 for i in range(12)}
+        self.step(b, prices)
+        self.assertEqual(len(self.buys(b)), 10)
+        self.assertTrue(all(o["amount"] <= 500 + 1e-6 for o in self.buys(b)))
+        fills, _, _ = self.step(b, prices, "2026-12-11")
+        costs = [self.cost(f["qty"], f["price"]) for f in fills]
+        self.assertEqual(len(costs), 10)
+        self.assertLessEqual(max(costs), 500)
+        self.assertLessEqual(sum(costs), 5000)
+
+    def test_shares_held_leave_little_room(self):
+        held = {"AAA": (1, 4800 / (1 + self.FEE))}
+        b = self.book(5000, held=held)
+        prices = {"AAA": held["AAA"][1], "BBB": 10.0}
+        self.step(b, prices)
+        self.assertAlmostEqual(self.buys(b)[0]["amount"], 200)
+        fills, _, _ = self.step(b, prices, "2026-12-11")
+        self.assertEqual(len(fills), 1)
+        self.assertLessEqual(self.cost(fills[0]["qty"], fills[0]["price"]), 200)
+
+    def test_share_dearer_than_one_order_is_low_balance(self):
+        b = self.book(5000)
+        self.step(b, {"AAA": 600.0})
+        self.assertEqual(b.pending, [])
+        self.assertEqual(b.positions, {})
+        self.assertEqual(b.cash, 100000.0)
+        self.assertEqual(len(b.low_balance), 1)
+        low = b.low_balance[0]
+        self.assertEqual((low["sym"], low["why"]), ("AAA", "test signal"))
+        self.assertAlmostEqual(low["cost"], 602.4)
+        self.assertAlmostEqual(low["available"], 500)
+        self.assertNotIn("low_balance", b.state())
+
+    def test_room_for_one_of_several_signals(self):
+        held = {"AAA": (1, 4500 / (1 + self.FEE))}
+        b = self.book(5000, held=held)
+        self.step(b, {"AAA": held["AAA"][1], "BBB": 450.0, "CCC": 450.0, "DDD": 450.0})
+        self.assertEqual([o["sym"] for o in self.buys(b)], ["BBB"])
+        self.assertEqual([(x["sym"], x["available"]) for x in b.low_balance], [("CCC", 0), ("DDD", 0)])
+
+    def test_waiting_buys_never_add_up_to_more_than_the_cash(self):
+        # Little cash, but the book value is high because a cheap holding has risen.
+        b = self.book(5000, held={"AAA": (1000, 1.0)}, cash=700.0)
+        _, _, events = self.step(b, {"AAA": 99.3, "BBB": 10.0, "CCC": 10.0, "DDD": 10.0})
+        self.assertFalse(any("Daily loss limit" in e for e in events))
+        self.assertAlmostEqual(sum(o["amount"] for o in self.buys(b)), 700)
+
+    def test_limit_lowered_below_holdings(self):
+        b = self.book(3000, held={"AAA": (100, 80.0)})
+        fills, _, _ = self.step(b, {"AAA": 80.0, "BBB": 10.0})
+        self.assertEqual(fills, [])
+        self.assertEqual(b.pending, [])
+        self.assertEqual(b.positions["AAA"]["qty"], 100)
+        self.assertEqual([(x["sym"], x["available"]) for x in b.low_balance], [("BBB", 0)])
+
+    def test_daily_loss_limit_gives_no_low_balance(self):
+        b = self.book(5000, held={"AAA": (1000, 100.0)}, cash=0.0)
+        _, _, events = self.step(b, {"AAA": 93.0, "BBB": 10.0})
+        self.assertTrue(any("Daily loss limit" in e for e in events))
+        self.assertEqual((self.buys(b), b.low_balance), ([], []))
+
+    def test_kill_switch_gives_no_low_balance(self):
+        b = self.book(5000, held={"AAA": (1000, 100.0)}, cash=0.0)
+        self.step(b, {"AAA": 75.0, "BBB": 10.0})
+        self.assertTrue(b.halted)
+        self.assertEqual((self.buys(b), b.low_balance), ([], []))
+
+    def test_max_positions_gives_no_low_balance(self):
+        self.cfg["max_positions"] = 1
+        b = self.book(5000, held={"AAA": (1, 100.0)})
+        self.step(b, {"AAA": 100.0, "BBB": 9000.0})
+        self.assertEqual((self.buys(b), b.low_balance), ([], []))
+
+    def test_sale_before_the_buy_does_not_enlarge_it(self):
+        pending = [{"sym": "AAA", "side": "SELL", "why": "test"}, {"sym": "BBB", "side": "BUY", "why": "test", "amount": 200.0}]
+        b = self.book(5000, held={"AAA": (48, 100.0)}, pending=pending)
+        fills, _, _ = self.step(b, {"AAA": 100.0, "BBB": 10.0})
+        self.assertEqual([f["side"] for f in fills], ["SELL", "BUY"])
+        self.assertLessEqual(self.cost(fills[1]["qty"], fills[1]["price"]), 200)
+
+    def test_price_jump_at_the_open_is_named(self):
+        b = self.book(5000, pending=[{"sym": "AAA", "side": "BUY", "why": "test", "amount": 500.0}])
+        fills, _, events = self.step(b, {"AAA": (600.0, 600.0)})
+        self.assertEqual(fills, [])
+        self.assertIn("Skipped BUY AAA: price jumped above the order amount", events)
+
+    def test_lowered_limit_is_named(self):
+        pending = [{"sym": "BBB", "side": "BUY", "why": "test", "amount": 500.0}]
+        b = self.book(1000, held={"AAA": (9, 100.0)}, pending=pending)
+        fills, _, events = self.step(b, {"AAA": 100.0, "BBB": 400.0})
+        self.assertEqual(fills, [])
+        self.assertIn("Skipped BUY BBB: capital limit was lowered", events)
+        self.assertEqual(b.positions["AAA"]["qty"], 9)
+
+    def test_lowered_limit_makes_the_buy_smaller(self):
+        pending = [{"sym": "BBB", "side": "BUY", "why": "test", "amount": 500.0}]
+        b = self.book(1000, held={"AAA": (8, 100.0)}, pending=pending)
+        fills, _, _ = self.step(b, {"AAA": 100.0, "BBB": 10.0})
+        self.assertLessEqual(self.cost(fills[0]["qty"], fills[0]["price"]), 1000 - self.cost(8, 100.0))
+
+
+class TestCapitalLimitDaily(Base):
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
+        with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w") as f:
+            json.dump([f"S{i:02d}" for i in range(30)], f)
+
+    def run_day(self, mode, appr, day, rec=None):
+        self.cfg["mode"] = mode
+        return daily.run(self.cfg, appr, FakeBD(self.cfg), self.st, self.h, rec or self.rec, today=day)
+
+    def ready(self, limit):
+        self.rec.save_report("dse", "sma_20_50", self.h, True, {})
+        for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
+            self.rec.add_paper_day("dse", self.h, d, 100000)
+        return {"client_approved": True, "max_capital": limit, "paper_days_required": 3}
+
+    def test_alert_shows_the_amount(self):
+        text = self.run_day("alert", self.ready(5000), "2026-12-18")
+        self.assertIn("mode ALERT", text)
+        self.assertIn("BUY S11 (up to BDT 500.00): 20-day average crossed above 50-day", text)
+        self.assertEqual(self.rec.get_state("dse")["pending"][0]["amount"], 500)
+
+    def test_alert_shows_low_balance(self):
+        text = self.run_day("alert", self.ready(100), "2026-12-18")
+        self.assertIn("Suggested, low balance:", text)
+        self.assertIn("  S11: 20-day average crossed above 50-day · one share BDT ", text)
+        self.assertIn(", available BDT 10.00", text)
+        self.assertEqual(self.rec.get_state("dse")["pending"], [])
+
+    def test_paper_ignores_max_capital(self):
+        other = Records(os.path.join(self.tmp, "records", "other.db"))
+        self.addCleanup(other.close)
+        plain = self.run_day("paper", {}, "2026-12-18")
+        limited = self.run_day("paper", {"max_capital": 100}, "2026-12-18", other)
+        self.assertEqual(plain, limited)
+        self.assertEqual(self.rec.get_state("dse"), other.get_state("dse"))
+        self.assertNotIn("low balance", plain)
+        self.assertNotIn("amount", self.rec.get_state("dse")["pending"][0])
+
+    def test_backtest_result_is_unchanged(self):
+        s = backtest.run(self.cfg, FakeBD(self.cfg), self.st, self.h, self.rec)
+        out = os.path.join(self.tmp, "records", "dse")
+        curve = pd.read_csv(os.path.join(out, "backtest_equity.csv"))
+        self.assertEqual(len(pd.read_csv(os.path.join(out, "backtest_trades.csv"))), 131)
+        self.assertAlmostEqual(float(curve["equity"].iloc[-1]), 97347.68458189923, places=4)
+        self.assertIn("passed", s)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
