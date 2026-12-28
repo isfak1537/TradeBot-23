@@ -190,6 +190,41 @@ class TestConfirm(ActionCase):
                 self.assert_error(self.confirm(A, body), 422, "invalid")
         self.assertEqual(self.order(A)["state"], "waiting")
 
+    def test_huge_numbers_give_422_not_a_crash(self):
+        huge = [10 ** 400, -(10 ** 400), 1e300, 1e10]
+        for field in ("qty", "price"):
+            for big in huge:
+                body = {"state": "filled", "qty": 5, "price": 330.0, field: big}
+                with self.subTest(field=field, big=str(big)[:12]):
+                    self.assert_error(self.confirm(A, body), 422, "invalid")
+        self.assertEqual(self.order(A)["state"], "waiting")
+
+    def test_infinity_and_nan_as_raw_text_give_422_not_a_crash(self):
+        # The JSON library inside the server reads these words as numbers, so send them as raw text.
+        for word in (b"Infinity", b"-Infinity", b"NaN"):
+            for field in (b"qty", b"price"):
+                other = b'"price": 330.0' if field == b"qty" else b'"qty": 5'
+                raw = b'{"state": "filled", "' + field + b'": ' + word + b", " + other + b"}"
+                with self.subTest(field=field, word=word):
+                    r = self.client.post(f"/v1/orders/{A}/confirm", content=raw,
+                                         headers={**self.hdr, "Content-Type": "application/json"})
+                    self.assert_error(r, 422, "invalid")
+        for word in (b"Infinity", b"NaN"):
+            raw = b'{"market": "dse", "max_capital": ' + word + b', "password": "wrong-password-123"}'
+            r = self.client.post("/v1/capital-limit", content=raw, headers={**self.hdr, "Content-Type": "application/json"})
+            self.assert_error(r, 422, "invalid")
+
+    def test_a_number_with_thousands_of_digits_gives_422_not_a_crash(self):
+        raw = b'{"state": "filled", "qty": ' + b"9" * 5000 + b', "price": 330.0}'
+        r = self.client.post(f"/v1/orders/{A}/confirm", content=raw,
+                             headers={**self.hdr, "Content-Type": "application/json"})
+        self.assertIn(r.status_code, (400, 422), r.text)
+        self.assertEqual(self.order(A)["state"], "waiting")
+
+    def test_the_largest_accepted_qty_and_price_still_work(self):
+        r = self.confirm(A, {"state": "filled", "qty": 1_000_000_000, "price": 1_000_000_000.0})
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_a_whole_number_sent_as_a_float_is_accepted_and_stays_whole(self):
         r = self.confirm(A, {"state": "filled", "qty": 30.0, "price": 330.0})
         self.assertEqual(r.status_code, 200, r.text)
@@ -472,11 +507,15 @@ class TestSafetyAndCapitalLimit(ActionCase):
         self.assert_error(self.limit(self.good()), 429, "too_many_attempts")
 
     def test_bad_amounts_give_422_before_the_password_is_looked_at(self):
-        for amount in (0, -1, -5000.5, "abc", "5000", True, False, None, [5], {"a": 1}, 1e13):
+        for amount in (0, -1, -5000.5, "abc", "5000", True, False, None, [5], {"a": 1}, 1e13, 10 ** 400, -(10 ** 400)):
             with self.subTest(amount=amount):
                 self.assert_error(self.limit(self.good(max_capital=amount, password="wrong-password-123")), 422, "invalid")
         # none of those counted as a failed login
         self.assertEqual(self.limit(self.good()).status_code, 200)
+
+    def test_the_largest_accepted_limit_still_works(self):
+        self.assertEqual(self.limit(self.good(max_capital=10 ** 12)).status_code, 200)
+        self.assert_error(self.limit(self.good(max_capital=10 ** 12 + 1)), 422, "invalid")
 
     def test_missing_fields_and_unknown_markets(self):
         self.assert_error(self.limit({"market": "dse", "max_capital": 5000}), 422, "invalid")

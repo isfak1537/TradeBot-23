@@ -1,5 +1,4 @@
 """The shapes the server sends and receives. They follow docs/API.md exactly."""
-import math
 from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field, StrictFloat, StrictInt, model_validator
@@ -15,7 +14,15 @@ Direction = Literal["good", "bad", "neutral"]
 # Shares are whole numbers (30). Crypto can be fractional (0.015). Whole numbers stay whole in the answer.
 Quantity = Union[int, float]
 Number = Union[StrictInt, StrictFloat]  # a real JSON number: never text, never true/false
-MAX_CAPITAL = 1e12  # a sanity limit; the contract names none
+# Sanity limits: the contract names none. They also keep a huge number (1 followed by 400 zeros) from ever reaching
+# float(), which would crash. A comparison between an int and a float never overflows, so this check is safe.
+MAX_CAPITAL = 1e12
+MAX_QTY = 1e9
+MAX_PRICE = 1e9
+
+
+def _within(v, upper) -> bool:
+    return 0 < v <= upper  # also false for nan and inf
 Event = Literal[
     "trading_halt", "z_category", "regulator_action", "audit_problem", "default_or_fraud", "earnings",
     "dividend", "ownership_change", "price_sensitive", "policy_or_economy", "market_move", "other",
@@ -113,9 +120,9 @@ class ConfirmRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check(self):
-        for v in (self.qty, self.price):
-            if v is not None and (not math.isfinite(v) or v <= 0):
-                raise ValueError("qty and price must be above 0")
+        for v, upper in ((self.qty, MAX_QTY), (self.price, MAX_PRICE)):
+            if v is not None and not _within(v, upper):
+                raise ValueError("qty and price must be above 0 and not huge")
         has = (self.qty is not None, self.price is not None)
         if self.state == "filled" and has != (True, True):
             raise ValueError("filled needs qty and price")
@@ -177,7 +184,7 @@ class CapitalLimitRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check(self):
-        if not math.isfinite(self.max_capital) or not 0 < self.max_capital <= MAX_CAPITAL:
+        if not _within(self.max_capital, MAX_CAPITAL):
             raise ValueError("max_capital")
         return self
 
