@@ -72,11 +72,13 @@ Build:
 
 - Process every unhandled price date in order, oldest first. With no saved state, start at the newest date only.
 - Run the data check for each date. A date that fails is reported and skipped.
-- If the gap is longer than the loaded history allows, stop and say so.
+- The paper book catches up fully: the same cash, holdings and pending orders as daily runs.
+- The real book never fills an order the client did not receive. An order sent before the pause still fills. Buy and sell signals from missed days are listed with their date as "not sent to you", and each missed sell says whether it is signalled again. Kill switch sells from a missed day are shown in this report and fill only after that.
+- The gap is too long when the loaded history has fewer than 60 price dates up to the last processed one. Then the paper book drops its waiting buys, keeps cash, shares and waiting sells, and continues from the newest date. A real book with no shares does the same, and the report names each dropped buy: it was sent before the pause, the bot does not count it as bought, and a client who did buy it must tell the lead. A real book that holds shares changes nothing, stops and names them.
 - Send one report that names the dates caught up.
-- A caught-up date does not count toward the 20-day paper run. Only a run on its own price date counts.
+- A caught-up date does not count toward the 20-day paper run. Only a run on its own price date counts, and the paper report says whether it did.
 
-Done when: a run after three missed days gives the same cash, holdings and pending orders as four daily runs.
+Done when: a paper run after three missed days gives the same cash, holdings and pending orders as four daily runs, and tests prove that the real book fills no order the client did not receive.
 
 ## L4. PostgreSQL and its tables
 
@@ -208,6 +210,7 @@ Problem: the book assumes every order fills at the next open. In `alert` the cli
 - A late `filled` for a skipped or expired order corrects the book.
 - `filled` on a low balance suggestion adds the shares to the book. If they cost more than the book's cash, the difference is money the client added: cash becomes 0, and `funded`, the peak and the previous value rise by that amount, so it counts neither as profit nor as loss. There is no new buy while the money put in is above `max_capital`.
 - Refuse a sell above the shares held, and a quantity or price of 0 or less. If shares are not settled yet, say so in the signal.
+- `run.py restart <market>`: after a gap that is too long, the lead enters the shares the client really holds, and the real book continues from the newest date.
 
 Done when: tests cover each line, and `paper` without `paper_confirm` and the backtest give the same results as before.
 

@@ -7,6 +7,9 @@ from core import alerts, gate
 from core.book import Book
 from core.config import path
 
+HISTORY_DAYS = 200
+MIN_PAST_DATES = 60  # loaded price dates up to the last processed one, so the 50-day average is there when catching up
+
 
 def money_down(x):
     """Two decimals, rounded down, so a shown amount is never more than the bot allows."""
@@ -37,6 +40,48 @@ def unwatched(records, market):
                       "The bot gives NO sell signal for them:"] + [f"  {s}: {p['qty']}" for s, p in held.items()])
 
 
+def catch_up(book, todo, frames, universe, strategy, real):
+    """Run the book over each date in order. In the real book an order the client never received does not fill:
+    signals from missed days are only listed, and kill switch sells wait until this report has shown them."""
+    received = list(book.pending)
+    fills, events, unsent, held_back = [], [], [], []
+    for d in todo:
+        bars = {s: frames[s].loc[d] for s in universe if s in frames and d in frames[s].index}
+        day_fills, _, day_events = book.step(d, bars, frames, universe, strategy)
+        fills += day_fills
+        events += [(d, e) for e in day_events]
+        if not real or d == todo[-1]:
+            continue
+        new = [o for o in book.pending if all(o is not r for r in received)]
+        # A received sell stays until it fills, also when the kill switch has just replaced the waiting orders.
+        received = [o for o in received if o["side"] == "SELL" and o["sym"] in book.positions]
+        for o in new:
+            if o["why"] != "kill switch":
+                unsent.append((d, o["side"], o["sym"], o["why"]))
+            elif o["sym"] not in {r["sym"] for r in received}:
+                held_back.append(o)
+        unsent += [(d, "BUY", x["sym"], x["why"]) for x in book.low_balance]
+        book.pending = list(received)
+    book.pending += [o for o in held_back if o["sym"] in book.positions]
+    return fills, events, unsent
+
+
+def unsent_lines(unsent, book, frames, last):
+    again = {o["sym"] for o in book.pending if o["side"] == "SELL"}
+    lines = []
+    for d, side, sym, why in unsent:
+        note = ""
+        if side == "SELL":
+            if sym in again:
+                note = " · signalled again below"
+            elif sym in frames and last in frames[sym].index:
+                note = " · its rule no longer holds"
+            else:
+                note = f" · not checked again, no price on {last}"
+        lines.append(f"  {d} {side} {sym}: {why}{note}")
+    return lines
+
+
 def run(cfg, appr, plugin, strategy, h, records, today=None):
     name = cfg["name"].upper()
     mode, fails = gate.resolve_mode(cfg, appr, records, strategy.name, h, plugin)
@@ -54,7 +99,7 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     with open(uf) as f:
         universe = json.load(f)
     today = today or date.today().isoformat()
-    start = (date.fromisoformat(today) - timedelta(days=200)).isoformat()
+    start = (date.fromisoformat(today) - timedelta(days=HISTORY_DAYS)).isoformat()
     data = plugin.load_history(start, today, symbols=universe, use_cache=False)
     lines = [f"[{name}] Daily report · mode {mode.upper()}"]
     if fails:
@@ -63,11 +108,8 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     if not data:
         alerts.send("\n".join(lines + ["Data check FAILED: no data received. Bot did nothing today."]))
         return None
-    latest = max(df["date"].iloc[-1] for df in data.values())
-    have = sum(1 for df in data.values() if df["date"].iloc[-1] == latest)
-    if have < cfg["min_data_ratio"] * len(universe):
-        alerts.send("\n".join(lines + [f"Data check FAILED: only {have}/{len(universe)} shares have data for {latest}. Bot did nothing today."]))
-        return None
+    dates = sorted({d for df in data.values() for d in df["date"]})
+    latest = dates[-1]
     book_name = "real" if real else "paper"
     state = records.get_state(cfg["name"], book_name)
     # The client's limit applies to real money only. Paper and backtest run without it.
@@ -78,9 +120,34 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     if latest <= book.last_date:
         print(f"[{name}] already processed {book.last_date}; run again after the next close")
         return None
+    # A new book starts at the newest date. Otherwise every date since the last one is processed, oldest first.
+    todo = [d for d in dates if d > book.last_date] if book.last_date else [latest]
+    notes = []
+    if book.last_date and sum(d <= book.last_date for d in dates) < MIN_PAST_DATES:
+        gap = f"The gap is too long: the last processed date is {book.last_date} and the loaded history cannot cover it."
+        if real and book.positions:
+            held = [f"  {s}: {p['qty']}" for s, p in book.positions.items()]
+            alerts.send("\n".join(lines + [gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held))
+            return None
+        dropped = [o["sym"] for o in book.pending if o["side"] == "BUY"]
+        book.pending = [o for o in book.pending if o["side"] == "SELL"]
+        book.k += len(todo) - 1  # those trading days have passed, so held shares are settled
+        todo = [latest]
+        notes.append(f"{gap} Waiting buys were dropped. Cash, shares and waiting sells are kept, and the bot continues from {latest}.")
+        if real:  # the client has seen these orders and may have placed them
+            notes += [f"  BUY {s}: sent before the pause. The bot does not count it as bought. If you did buy it, tell the lead."
+                      for s in dropped]
+    have = {d: sum(1 for df in data.values() if d in set(df["date"])) for d in todo}
+    good = [d for d in todo if have[d] >= cfg["min_data_ratio"] * len(universe)]
+    bad = [d for d in todo if d not in good]
+    if not good:
+        alerts.send("\n".join(lines + [f"Data check FAILED: only {have[d]}/{len(universe)} shares have data for {d}. Bot did nothing today." for d in bad]))
+        return None
+    last = good[-1]
     frames = {s: strategy.prepare(df).set_index("date") for s, df in data.items()}
-    bars = {s: frames[s].loc[latest] for s in universe if s in frames and latest in frames[s].index}
-    fills, trades, events = book.step(latest, bars, frames, universe, strategy)
+    fills, events, unsent = catch_up(book, good, frames, universe, strategy, real)
+    many = len(good) > 1
+    events = [f"{d}: {e}" if many else e for d, e in events]
     for fl in fills:
         if not records.add_order(cfg["name"], mode, fl):
             events.append(f"Duplicate order blocked: {fl['symbol']} {fl['side']} {fl['date']}")
@@ -88,11 +155,22 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     if real:
         saved["funded"] = state["funded"]
     records.put_state(cfg["name"], saved, book_name)
+    lines.insert(1, f"Prices of {last} · data check {have[last]}/{len(universe)}")
+    lines += notes
+    if many:
+        lines.append(f"Caught up {len(good)} dates: {', '.join(good)}")
+    lines += [f"Data check FAILED for {d}: only {have[d]}/{len(universe)} shares have data. Date skipped." for d in bad]
     if mode == "paper":
-        records.add_paper_day(cfg["name"], h, latest, book.equity_prev)
-    lines.insert(1, f"Prices of {latest} · data check {have}/{len(universe)}")
+        # Only a run on the price date itself counts. A caught-up date never does.
+        if last == today:
+            records.add_paper_day(cfg["name"], h, last, book.equity_prev)
+            lines.append(f"Paper day {records.paper_day_count(cfg['name'], h)} of {int(appr.get('paper_days_required', 20))}")
+        else:
+            lines.append(f"Not counted as a paper day: prices are of {last}")
     if events:
-        lines += ["", "Today:"] + [f"  {e}" for e in events]
+        lines += ["", "Since the last run:" if many else "Today:"] + [f"  {e}" for e in events]
+    if unsent:
+        lines += ["", "Not sent to you (signals from missed days):"] + unsent_lines(unsent, book, frames, last)
     action = "Place at the next open" if mode == "alert" else "Simulated at the next open"
     lines += ["", f"Orders for the next trading day ({action}):"]
     lines += [order_line(o, cfg["currency"]) for o in book.pending] or ["  none"]
