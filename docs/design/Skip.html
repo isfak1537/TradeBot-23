@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<title>Order না দেওয়ার কারণ</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Bangla:wdth,wght@75..125,100..800&display=swap">
+<style>
+body{margin:0}
+a{color:#12263F;text-decoration:none}a:hover{color:#12263F}
+button{font-family:inherit;cursor:pointer}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #2F6FDE;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #E6EBF1; color: #12263F; font-family: 'Anek Bangla', 'Noto Sans Bengali', sans-serif; font-size: 16px; line-height: 1.4; word-spacing: 0.07em">
+<div style="padding: 24px 12px 0"><a href="Order.html" style="display: inline-flex; align-items: center; gap: 4px; height: 44px; padding: 0 12px 0 4px; font-size: 17px; font-weight: 600"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#12263F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>LOVELLO</a></div>
+<div style="padding: 6px 20px 0"><h1 style="margin: 0; font-size: 34px; line-height: 1.2; font-weight: 700; font-stretch: 92%">কেন দেননি?</h1><p style="margin: 6px 0 0; font-size: 17px; color: #465770">Bot এই শেয়ারটা হিসাব থেকে বাদ দেবে, তাই ফলাফল সত্যি থাকবে।</p>
+<div role="radiogroup" aria-label="কারণ" style="margin-top: 24px; background: #FFFFFF; border-radius: 20px; padding: 4px 18px"><sc-for list="{{ reasons }}" as="r" hint-placeholder-count="4"><label style="display: flex; align-items: center; gap: 14px; min-height: 64px; font-size: 19px; font-weight: 550; cursor: pointer; border-top: {{ r.line }}"><input type="radio" name="reason" checked="{{ r.on }}" onChange="{{ r.pick }}" style="width: 24px; height: 24px; margin: 0; accent-color: #12263F">{{ r.label }}</label></sc-for></div></div>
+<div style="position: absolute; left: 20px; right: 20px; bottom: 28px; display: flex; flex-direction: column; gap: 10px"><a href="Main.html" style="display: flex; align-items: center; justify-content: center; width: 100%; height: 56px; box-sizing: border-box; border-radius: 16px; font-size: 19px; font-weight: 650; border: none; background: #12263F; color: #FFFFFF">Save করুন</a></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { picked: 0 };
+  renderVals() {
+    const labels = ['সময় পাইনি', 'দাম অনেক বেড়ে গিয়েছিল', 'টাকা কম ছিল', 'এই শেয়ার কিনতে চাইনি'];
+    return { reasons: labels.map((label, i) => ({ label, on: this.state.picked === i, line: i ? '1px solid #C3CDD9' : 'none', pick: () => this.setState({ picked: i }) })) };
+  }
+}
+</script>
+</body>
+</html>
