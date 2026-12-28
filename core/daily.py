@@ -23,7 +23,7 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     data = plugin.load_history(start, today, symbols=universe, use_cache=False)
     lines = [f"[{name}] Daily report · mode {mode.upper()}"]
     if fails:
-        lines.append("Live mode refused; running in " + mode + " mode because:")
+        lines.append(f"{cfg['mode'].capitalize()} mode refused; running in {mode} mode because:")
         lines += [f"  - {c}: {why}" for c, _, why in fails]
     if not data:
         alerts.send("\n".join(lines + ["Data check FAILED: no data received. Bot did nothing today."]))

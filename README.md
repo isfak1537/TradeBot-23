@@ -14,9 +14,12 @@ One shared core with a plug-in per market. Every market starts in `off` mode.
 
 off: nothing · paper: fake money · alert: real decisions, a person places orders · live: bot sends orders
 
+`alert` needs four checks to pass: backtest, paper run, client approval with a capital limit, limits armed.
+Otherwise the bot runs in paper and says why.
+
 `live` is used only when all six checks pass: backtest passed for the current strategy code, paper run long
 enough, client approval with a capital limit, legal opinion, order route and keys ready, limits armed.
-Otherwise the bot falls back to alert (or paper) and says why.
+Otherwise the bot falls back to alert if its four checks pass, or to paper, and says why.
 
 ## Files
 

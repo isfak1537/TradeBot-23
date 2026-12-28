@@ -92,7 +92,7 @@ class TestGate(Base):
     def test_live_refused_for_local_without_api(self):
         self.cfg["mode"] = "live"
         mode, fails = gate.resolve_mode(self.cfg, config.approvals("dse"), self.rec, "sma_20_50", self.h, FakeBD(self.cfg))
-        self.assertEqual(mode, "alert")
+        self.assertEqual(mode, "paper")
         names = {f[0] for f in fails}
         self.assertTrue({"backtest passed", "paper run", "client approval", "legal opinion", "order route and keys"} <= names)
 
@@ -116,6 +116,36 @@ class TestGate(Base):
     def test_failed_backtest_blocks(self):
         self.rec.save_report("dse", "sma_20_50", self.h, False, {})
         self.assertFalse(gate.live_checks(self.cfg, {}, self.rec, "sma_20_50", self.h, FakeBD(self.cfg))[0][1])
+
+    def ready_for_alert(self, passed=True):
+        self.rec.save_report("dse", "sma_20_50", self.h, passed, {})
+        for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
+            self.rec.add_paper_day("dse", self.h, d, 100000)
+        return {"client_approved": True, "max_capital": 5000, "paper_days_required": 3}
+
+    def mode_for(self, requested, appr, plugin=FakeBD):
+        self.cfg["mode"] = requested
+        mode, fails = gate.resolve_mode(self.cfg, appr, self.rec, "sma_20_50", self.h, plugin(self.cfg))
+        return mode, [f[0] for f in fails]
+
+    def test_alert_allowed_when_its_checks_pass(self):
+        self.assertEqual(self.mode_for("alert", self.ready_for_alert()), ("alert", []))
+
+    def test_alert_refused_after_failed_backtest(self):
+        appr = self.ready_for_alert(passed=False)
+        self.assertEqual(self.mode_for("alert", appr), ("paper", ["backtest passed"]))
+
+    def test_alert_refused_without_backtest_paper_run_or_approval(self):
+        self.assertEqual(self.mode_for("alert", {}), ("paper", ["backtest passed", "paper run", "client approval"]))
+
+    def test_alert_refused_when_a_limit_is_missing(self):
+        appr = self.ready_for_alert()
+        self.cfg["kill_drawdown"] = 0
+        self.assertEqual(self.mode_for("alert", appr), ("paper", ["limits armed"]))
+
+    def test_refused_live_never_becomes_alert_after_failed_backtest(self):
+        appr = dict(self.ready_for_alert(passed=False), legal_ok=True)
+        self.assertEqual(self.mode_for("live", appr, FakeLive), ("paper", ["backtest passed"]))
 
 
 class TestBook(Base):
