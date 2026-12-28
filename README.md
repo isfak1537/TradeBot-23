@@ -28,3 +28,54 @@ Otherwise the bot falls back to alert if its four checks pass, or to paper, and 
 - config/z_category.txt: Z category codes to exclude
 - records/tradebot.db: reports, orders, paper days, state (SQLite)
 - Telegram: TG_TOKEN and TG_CHAT from the environment or a .tg file (KEY=VALUE lines); never share them
+
+## Server (for the app)
+
+A FastAPI server is the only door the mobile app uses. Its paths are in `docs/API.md`. For now it serves invented data
+(`TRADEBOT_DATA=fake`); the real database comes in task P5.
+
+Settings come from the environment (names are in `.env.example`; never put a value in git):
+
+- `TRADEBOT_DATA`: `fake` for now. Without it the server refuses to start.
+- `APP_USERNAME`: the client's login name.
+- `APP_PASSWORD_HASH`: an Argon2 hash of the password (12 to 256 characters). Make it with `server.make_hash` (it asks for the password and prints only the hash).
+- `APP_LOGIN_SECRET`: 32 or more random bytes (see below for one way to make it).
+
+Every command below uses the Python inside `.venv` by its full path. A bare `python` may be a different Python
+without the packages and fails with "No module named 'argon2'".
+
+**Once, to create `.venv` and install the packages** (inside this folder):
+
+Windows (PowerShell):
+
+    python -m venv .venv
+    .venv\Scripts\python -m pip install -r requirements.txt
+
+Mac or Linux:
+
+    python3 -m venv .venv
+    .venv/bin/python -m pip install -r requirements.txt
+
+**Start the server.**
+
+Windows (PowerShell, inside this folder):
+
+    $env:TRADEBOT_DATA = "fake"
+    $env:APP_USERNAME = "client"
+    $env:APP_PASSWORD_HASH = (.venv\Scripts\python -m server.make_hash)
+    $env:APP_LOGIN_SECRET = (.venv\Scripts\python -c "import secrets; print(secrets.token_hex(32))")
+    .venv\Scripts\python -m uvicorn server.app:create_app_from_env --factory
+
+Mac or Linux (same idea):
+
+    export TRADEBOT_DATA=fake APP_USERNAME=client
+    export APP_PASSWORD_HASH="$(.venv/bin/python -m server.make_hash)"
+    export APP_LOGIN_SECRET="$(.venv/bin/python -c 'import secrets; print(secrets.token_hex(32))')"
+    .venv/bin/python -m uvicorn server.app:create_app_from_env --factory
+
+It listens on `127.0.0.1:8000` only. Check it: open `http://127.0.0.1:8000/health`. Login is `POST /v1/login`.
+The server logs no password, token or request body. The values you set last only for that terminal window.
+Five failed logins in 15 minutes lock that client address (others are not affected). Behind a proxy (task P7) the
+proxy must pass the real address, or every client looks like one address.
+
+Tests for the server: `.venv\\Scripts\\python -m unittest tests.test_server` (Windows) or `.venv/bin/python -m unittest tests.test_server` (Mac, Linux).
