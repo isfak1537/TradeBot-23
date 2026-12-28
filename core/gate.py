@@ -1,4 +1,6 @@
 MODES = ("off", "paper", "alert", "live")
+# In alert mode a person places orders with real money, so these checks apply there too.
+ALERT_CHECKS = ("backtest passed", "paper run", "client approval", "limits armed")
 
 
 def live_checks(cfg, appr, records, strategy, h, plugin):
@@ -27,11 +29,14 @@ def resolve_mode(cfg, appr, records, strategy, h, plugin):
     requested = cfg.get("mode", "off")
     if requested not in MODES:
         raise SystemExit(f"mode must be one of {MODES}, got '{requested}'")
+    if requested in ("off", "paper"):
+        return requested, []
     if requested == "alert" and not plugin.supports_alert:
         return "paper", [("alert mode", False, "this market has no alert mode")]
-    if requested != "live":
-        return requested, []
     fails = [c for c in live_checks(cfg, appr, records, strategy, h, plugin) if not c[1]]
+    alert_fails = [c for c in fails if c[0] in ALERT_CHECKS]
+    if requested == "alert":
+        return ("paper", alert_fails) if alert_fails else ("alert", [])
     if not fails:
         return "live", []
-    return ("alert" if plugin.supports_alert else "paper"), fails
+    return ("alert" if plugin.supports_alert and not alert_fails else "paper"), fails
