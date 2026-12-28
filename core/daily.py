@@ -18,9 +18,33 @@ def order_line(o, currency):
     return f"  {o['side']} {o['sym']}{amount}: {o['why']}"
 
 
+def fund(state, limit):
+    """The real book's money follows the client's limit upwards only. Added money is neither profit nor loss."""
+    if state is None:
+        return {"cash": limit, "peak": limit, "equity": limit, "funded": limit}
+    extra = limit - state["funded"]
+    if extra <= 0:
+        return state
+    return dict(state, **{k: state[k] + extra for k in ("cash", "peak", "equity", "funded")})
+
+
+def unwatched(records, market):
+    """Warning text when the real book holds shares, for a run that does not use that book."""
+    held = (records.get_state(market, "real") or {}).get("positions")
+    if not held:
+        return None
+    return "\n".join([f"[{market.upper()}] WARNING: the real book holds shares that this run does not watch.",
+                      "The bot gives NO sell signal for them:"] + [f"  {s}: {p['qty']}" for s, p in held.items()])
+
+
 def run(cfg, appr, plugin, strategy, h, records, today=None):
     name = cfg["name"].upper()
     mode, fails = gate.resolve_mode(cfg, appr, records, strategy.name, h, plugin)
+    real = mode in ("alert", "live")
+    # Sent before anything that can stop the run, so the warning is never lost.
+    warning = None if real else unwatched(records, cfg["name"])
+    if warning:
+        (print if mode == "off" else alerts.send)(warning)
     if mode == "off":
         print(f"[{name}] mode is off; nothing to do")
         return None
@@ -44,9 +68,12 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     if have < cfg["min_data_ratio"] * len(universe):
         alerts.send("\n".join(lines + [f"Data check FAILED: only {have}/{len(universe)} shares have data for {latest}. Bot did nothing today."]))
         return None
-    state = records.get_state(cfg["name"])
+    book_name = "real" if real else "paper"
+    state = records.get_state(cfg["name"], book_name)
     # The client's limit applies to real money only. Paper and backtest run without it.
-    limit = float(appr["max_capital"]) if mode in ("alert", "live") else None
+    limit = float(appr["max_capital"]) if real else None
+    if real:
+        state = fund(state, limit)
     book = Book(cfg, plugin, state, limit=limit)
     if latest <= book.last_date:
         print(f"[{name}] already processed {book.last_date}; run again after the next close")
@@ -57,16 +84,18 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     for fl in fills:
         if not records.add_order(cfg["name"], mode, fl):
             events.append(f"Duplicate order blocked: {fl['symbol']} {fl['side']} {fl['date']}")
-    records.put_state(cfg["name"], book.state())
-    records.add_paper_day(cfg["name"], h, latest, book.equity_prev)
+    saved = book.state()
+    if real:
+        saved["funded"] = state["funded"]
+    records.put_state(cfg["name"], saved, book_name)
+    if mode == "paper":
+        records.add_paper_day(cfg["name"], h, latest, book.equity_prev)
     lines.insert(1, f"Prices of {latest} · data check {have}/{len(universe)}")
     if events:
         lines += ["", "Today:"] + [f"  {e}" for e in events]
     action = "Place at the next open" if mode == "alert" else "Simulated at the next open"
     lines += ["", f"Orders for the next trading day ({action}):"]
-    # An amount saved by an alert run means nothing in a later paper run, so it is not shown there.
-    shown = book.pending if limit is not None else [{k: v for k, v in o.items() if k != "amount"} for o in book.pending]
-    lines += [order_line(o, cfg["currency"]) for o in shown] or ["  none"]
+    lines += [order_line(o, cfg["currency"]) for o in book.pending] or ["  none"]
     if book.low_balance:
         lines += ["", "Suggested, low balance:"]
         lines += [f"  {x['sym']}: {x['why']} · one share {cfg['currency']} {x['cost']:,.2f}, "
@@ -74,7 +103,8 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     lines += ["", "Open positions:"]
     lines += [f"  {k}: {p['qty']} @ {p['px']:.2f} (now {book.last_close.get(k, p['px']):.2f})" for k, p in book.positions.items()] or ["  none"]
     eq = book.equity_prev
-    lines += ["", f"Value {cfg['currency']} {eq:,.0f} · cash {book.cash:,.0f} · change {(eq / cfg['start_cash'] - 1) * 100:+.2f}%"]
+    start_value = state["funded"] if real else cfg["start_cash"]
+    lines += ["", f"Value {cfg['currency']} {eq:,.0f} · cash {book.cash:,.0f} · change {(eq / start_value - 1) * 100:+.2f}%"]
     lines.append("Kill switch: STOPPED" if book.halted else f"Kill switch at {book.peak * (1 - cfg['kill_drawdown']):,.0f}")
     text = "\n".join(lines)
     alerts.send(text)

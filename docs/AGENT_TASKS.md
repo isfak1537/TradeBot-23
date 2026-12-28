@@ -54,8 +54,8 @@ Problem: state is saved per market only, so fake holdings from `paper` would car
 
 Build:
 
-- Save state per market and mode. Old rows become `paper` and stay readable.
-- A new `alert` or `live` book starts with cash equal to the client's `max_capital` and no holdings.
+- Keep two books per market: one paper book and one real book. `alert` and `live` share the real book, because the shares and the money are real in both. Old rows become `paper` and stay readable.
+- A new real book starts with cash equal to the client's `max_capital` and no holdings.
 - The book also saves `funded`, the total money the client gave it. It starts at `max_capital`. When the limit later rises above `funded`, the difference is added to cash, `funded`, the peak and the previous value, so it counts neither as profit nor as loss. A lower limit changes none of them, and raising it back to the old amount adds nothing.
 - The `paper` book stays when a market moves to `alert` or `live`.
 - L4 moves storage to PostgreSQL, so keep the SQL change small.
@@ -147,6 +147,7 @@ This task writes no real broker. Alpaca paper comes in L9. DSE and CSE have no b
 - `FakeBroker`: for tests. Can fill, part-fill, reject, and accept an order but lose the reply.
 - `Executor`: sends an order once. After a lost reply it asks `order_status` before it sends again. At start it compares the broker's positions with the book and stops with a message if they differ.
 - The executor runs in `live` after `core/gate.py` allows it, or in `paper` with a broker marked `is_paper`. In this phase only the second case may happen.
+- The daily report in `live` must not say "Simulated". It says that the bot sends the orders itself.
 - `docs/BROKER.md`: what to ask a broker for (test account, order, status, cancel, positions, cash, limits, IP rule, key rights) and the steps to add an adapter. Keys need trade rights only, never withdrawal.
 
 Done when: tests prove a lost reply gives exactly one order, and a position mismatch stops the executor.
