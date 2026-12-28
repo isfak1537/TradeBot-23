@@ -14,6 +14,7 @@ DHAKA = timezone(timedelta(hours=6))  # Dhaka has no daylight saving, so a fixed
 TOKEN_LIFETIME = timedelta(hours=8)
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
+MAX_ADDRESSES = 10_000
 
 _hasher = PasswordHasher()
 
@@ -60,24 +61,61 @@ def token_ok(settings: Settings, token: str, now: datetime) -> bool:
 
 
 class LoginLimiter:
-    """5 failed logins in 15 minutes lock login. Only failures count, and old ones fall away."""
+    """At most 5 failed logins in 15 minutes for each client address. A locked address never locks another one.
 
-    def __init__(self, max_failures: int = MAX_FAILURES, window: timedelta = FAILURE_WINDOW):
+    The attempt is RESERVED (under a lock) before the slow password check, so parallel requests cannot all
+    slip past the limit. A login that succeeds gives its place back; a failed one keeps it.
+    Memory is capped: addresses with no recent attempts are dropped, and past the cap the oldest address goes.
+    """
+
+    def __init__(self, max_failures: int = MAX_FAILURES, window: timedelta = FAILURE_WINDOW,
+                 max_addresses: int = MAX_ADDRESSES):
         self.max_failures = max_failures
         self.window = window
-        self._failures: deque[datetime] = deque()
+        self.max_addresses = max_addresses
+        self._tries: dict[str, deque[datetime]] = {}  # insertion order = least recently used first
         self._lock = threading.Lock()
 
-    def _prune(self, now: datetime) -> None:
-        while self._failures and now - self._failures[0] > self.window:
-            self._failures.popleft()
-
-    def blocked(self, now: datetime) -> bool:
+    def __len__(self) -> int:
         with self._lock:
-            self._prune(now)
-            return len(self._failures) >= self.max_failures
+            return len(self._tries)
 
-    def record_failure(self, now: datetime) -> None:
+    def _fresh(self, queue: "deque[datetime]", now: datetime) -> "deque[datetime]":
+        while queue and now - queue[0] > self.window:
+            queue.popleft()
+        return queue
+
+    def reserve(self, key: str, now: datetime):
+        """Takes one of the address's places. Returns a ticket, or None when the address is locked."""
         with self._lock:
-            self._prune(now)
-            self._failures.append(now)
+            queue = self._tries.pop(key, None)
+            if queue is None:
+                if len(self._tries) >= self.max_addresses:
+                    self._make_room(now)
+                queue = deque()
+            self._fresh(queue, now)
+            if len(queue) >= self.max_failures:
+                self._tries[key] = queue  # locked: keep it, most recently used
+                return None
+            queue.append(now)
+            self._tries[key] = queue
+            return now
+
+    def release(self, key: str, ticket: datetime) -> None:
+        """A login succeeded: give its place back."""
+        with self._lock:
+            queue = self._tries.get(key)
+            if queue is None:
+                return
+            try:
+                queue.remove(ticket)
+            except ValueError:
+                pass
+            if not queue:
+                del self._tries[key]
+
+    def _make_room(self, now: datetime) -> None:
+        for k in [k for k, q in self._tries.items() if not self._fresh(q, now)]:
+            del self._tries[k]
+        while len(self._tries) >= self.max_addresses:
+            del self._tries[next(iter(self._tries))]

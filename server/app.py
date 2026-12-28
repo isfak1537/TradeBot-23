@@ -5,7 +5,7 @@ Paths follow docs/API.md. This file only wires things together; the logic lives 
 """
 import logging
 import os
-from datetime import datetime
+from datetime import date as Date, datetime
 from typing import Callable, Mapping, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
@@ -41,15 +41,18 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
         return {"ok": True, "time": auth.iso(clock())}
 
     @app.post("/v1/login", response_model=LoginResponse)
-    def login(body: LoginRequest):
+    def login(body: LoginRequest, request: Request):
         t = clock()
-        if limiter.blocked(t):
+        # Failures are counted per client address. Behind the proxy (task P7) uvicorn puts the real address here.
+        address = request.client.host if request.client else "unknown"
+        ticket = limiter.reserve(address, t)  # take the place BEFORE the slow check, so parallel requests cannot pass
+        if ticket is None:
             log.warning("login refused: too many failed attempts")
             raise errors.ApiError(429, "too_many_attempts", "Too many failed logins. Try again later")
         if not auth.credentials_ok(settings, body.username, body.password):
-            limiter.record_failure(t)
-            log.warning("login failed")
+            log.warning("login failed")  # the place stays used
             raise errors.unauthorized()
+        limiter.release(address, ticket)  # success gives the place back
         token, expires = auth.issue_token(settings, t)
         return {"token": token, "expires_at": auth.iso(expires)}
 
@@ -65,6 +68,11 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
         date: Optional[str] = Query(default=None, pattern=DATE_PATTERN),
         state: Optional[OrderState] = None,
     ):
+        if date is not None:
+            try:
+                Date.fromisoformat(date)  # the pattern checks the shape; this checks that the day exists
+            except ValueError:
+                raise errors.ApiError(422, "invalid", "A field is missing or wrong: date") from None
         return {"orders": store.list_orders(market=market, date=date, state=state)}
 
     @v1.get("/orders/{order_id}", response_model=OrderDetail)

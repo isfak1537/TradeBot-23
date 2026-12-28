@@ -7,12 +7,17 @@ import getpass
 
 from argon2 import PasswordHasher
 
+from .config import MAX_PASSWORD_LENGTH
+
 MIN_LENGTH = 12
+MAX_LENGTH = MAX_PASSWORD_LENGTH
 
 
 def hash_password(password: str) -> str:
     if len(password) < MIN_LENGTH:
         raise ValueError(f"Use at least {MIN_LENGTH} characters")
+    if len(password) > MAX_LENGTH:
+        raise ValueError(f"Use at most {MAX_LENGTH} characters: the login refuses longer passwords")
     return PasswordHasher().hash(password)  # Argon2id with the library's current defaults
 
 

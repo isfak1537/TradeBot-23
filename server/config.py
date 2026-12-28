@@ -11,6 +11,7 @@ from argon2.exceptions import InvalidHashError
 
 MIN_SECRET_BYTES = 32
 MIN_DISTINCT_CHARS = 8
+MAX_PASSWORD_LENGTH = 256  # login refuses longer passwords (422), so a hash for one could never be used
 
 
 class ConfigError(Exception):

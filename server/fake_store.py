@@ -83,6 +83,7 @@ def _orders() -> list[dict]:
         # The bot sends these itself (global market), so there is no confirm button
         _order("us", "USD", "2026-12-28", "DEMOI", "BUY", state="rejected", qty=5, close=100.0, available=900.0,
                needs_confirm=False),
+        _order("us", "USD", "2026-12-29", "DEMOL", "BUY", qty=4, close=60.0, available=500.0, needs_confirm=False),
         _order("us", "USD", "2026-12-28", "DEMOK", "BUY", state="filled", qty=3, close=50.0, available=400.0,
                needs_confirm=False, filled_qty=3, filled_price=50.1),
     ]
@@ -104,7 +105,8 @@ class FakeStore(Store):
         today, finished = t.date().isoformat(), iso(t)
         waiting = {}
         for o in self._orders:
-            if o["state"] == "waiting" and not o["low_balance"]:
+            # Only orders the client can answer: not low balance, not blocked, not sent by the bot itself
+            if o["state"] == "waiting" and not o["low_balance"] and o["news_result"] != "block" and o["needs_confirm"]:
                 waiting[o["market"]] = waiting.get(o["market"], 0) + 1
         base = {"mode": "paper", "stopped": False, "halted": False, "prices_date": today,
                 "last_run": {"ok": True, "finished_at": finished, "message": ""}}

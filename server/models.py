@@ -1,7 +1,9 @@
 """The shapes the server sends and receives. They follow docs/API.md exactly."""
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field
+
+from .config import MAX_PASSWORD_LENGTH
 
 MarketName = Literal["dse", "cse", "binance", "us"]
 Mode = Literal["off", "paper", "alert", "live"]
@@ -9,6 +11,8 @@ Side = Literal["BUY", "SELL"]
 OrderState = Literal["waiting", "placed", "filled", "skipped", "rejected", "expired"]
 NewsResult = Literal["buy", "warn", "block", "sell"]
 Direction = Literal["good", "bad", "neutral"]
+# Shares are whole numbers (30). Crypto can be fractional (0.015). Whole numbers stay whole in the answer.
+Quantity = Union[int, float]
 Event = Literal[
     "trading_halt", "z_category", "regulator_action", "audit_problem", "default_or_fraud", "earnings",
     "dividend", "ownership_change", "price_sensitive", "policy_or_economy", "market_move", "other",
@@ -22,7 +26,7 @@ class Health(BaseModel):
 
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
 class LoginResponse(BaseModel):
@@ -61,13 +65,13 @@ class Order(BaseModel):
     trade_date: str
     symbol: str
     side: Side
-    suggested_qty: int
+    suggested_qty: Quantity
     last_close: float
     low_balance: bool
     available: Optional[float]
     one_share_cost: Optional[float]
     state: OrderState
-    filled_qty: int
+    filled_qty: Quantity
     filled_price: Optional[float]
     news_result: NewsResult
     needs_confirm: bool

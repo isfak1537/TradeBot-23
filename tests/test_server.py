@@ -3,7 +3,10 @@ import io
 import logging
 import os
 import sys
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -12,9 +15,10 @@ from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from server import make_hash  # noqa: E402
+from server import auth, make_hash  # noqa: E402
 from server.app import create_app, create_app_from_env  # noqa: E402
 from server.config import ConfigError, Settings, load_settings  # noqa: E402
+from server import fake_store  # noqa: E402
 from server.fake_store import FakeStore  # noqa: E402
 
 DHAKA = timezone(timedelta(hours=6))
@@ -143,6 +147,17 @@ class TestMakeHash(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_hash.hash_password("short")
 
+    def test_password_longer_than_login_accepts_is_refused(self):
+        """Login refuses a password over 256 characters (422), so a hash for one could never be used."""
+        self.assertTrue(make_hash.hash_password("x" * 256).startswith("$argon2id$"))
+        with self.assertRaises(ValueError):
+            make_hash.hash_password("x" * 257)
+
+    def test_limit_matches_the_login_field(self):
+        r = TestClient(create_app(load_settings(good_env()), FakeStore(Clock()))).post(
+            "/v1/login", json={"username": USER, "password": "y" * (make_hash.MAX_LENGTH + 1)})
+        self.assertEqual(r.status_code, 422)
+
     def test_command_prints_only_the_hash(self):
         out = io.StringIO()
         with mock.patch("getpass.getpass", return_value="a-long-enough-password"), contextlib.redirect_stdout(out):
@@ -218,6 +233,124 @@ class TestLogin(AppCase):
         self.assertEqual(self.login().status_code, 200)
 
 
+class TestLoginLimitPerAddress(AppCase):
+    """Lead's decision: failures are counted per client address. A locked address never locks another one."""
+
+    def from_address(self, address):
+        return TestClient(self.app, client=(address, 50000))
+
+    def attempt(self, client, password):
+        return client.post("/v1/login", json={"username": USER, "password": password})
+
+    def test_a_locked_address_does_not_lock_another_address(self):
+        stranger, owner = self.from_address("203.0.113.9"), self.from_address("198.51.100.7")
+        for _ in range(5):
+            self.assert_error(self.attempt(stranger, "wrong-password-123"), 401, "unauthorized")
+        self.assert_error(self.attempt(stranger, PASSWORD), 429, "too_many_attempts")  # even the right password
+        self.assertEqual(self.attempt(owner, PASSWORD).status_code, 200)
+
+    def test_failures_from_different_addresses_are_not_added_together(self):
+        for i in range(10):
+            c = self.from_address(f"203.0.113.{i}")
+            self.assert_error(self.attempt(c, "wrong-password-123"), 401, "unauthorized")
+        self.assertEqual(self.attempt(self.from_address("198.51.100.7"), PASSWORD).status_code, 200)
+
+    def test_each_address_gets_its_own_five(self):
+        a, b = self.from_address("203.0.113.1"), self.from_address("203.0.113.2")
+        for _ in range(5):
+            self.attempt(a, "wrong-password-123")
+            self.attempt(b, "wrong-password-123")
+        self.assert_error(self.attempt(a, PASSWORD), 429, "too_many_attempts")
+        self.assert_error(self.attempt(b, PASSWORD), 429, "too_many_attempts")
+
+    def test_successful_logins_never_use_up_the_attempts(self):
+        c = self.from_address("198.51.100.7")
+        for _ in range(12):
+            self.assertEqual(self.attempt(c, PASSWORD).status_code, 200)
+
+    def test_failures_still_count_after_successful_logins(self):
+        c = self.from_address("198.51.100.7")
+        for _ in range(4):
+            self.attempt(c, "wrong-password-123")
+        for _ in range(3):
+            self.assertEqual(self.attempt(c, PASSWORD).status_code, 200)
+        self.assert_error(self.attempt(c, "wrong-password-123"), 401, "unauthorized")  # the 5th failure
+        self.assert_error(self.attempt(c, PASSWORD), 429, "too_many_attempts")
+
+    def test_lock_ends_after_fifteen_minutes_for_that_address(self):
+        c = self.from_address("203.0.113.9")
+        for _ in range(5):
+            self.attempt(c, "wrong-password-123")
+        self.assert_error(self.attempt(c, PASSWORD), 429, "too_many_attempts")
+        self.clock.advance(minutes=15, seconds=1)
+        self.assertEqual(self.attempt(c, PASSWORD).status_code, 200)
+
+
+class TestLoginLimitUnderParallelRequests(AppCase):
+    """The attempt is reserved before the slow password check, so parallel requests cannot get past the limit."""
+
+    def test_sixty_wrong_logins_at_once_check_at_most_five_passwords(self):
+        calls, lock = [], threading.Lock()
+        real = auth.credentials_ok
+
+        def slow_check(*args, **kw):
+            with lock:
+                calls.append(1)
+            time.sleep(0.05)  # the real Argon2 check is slow too; this keeps the window open
+            return real(*args, **kw)
+
+        def one(_):
+            c = TestClient(self.app, client=("203.0.113.9", 50000))
+            return c.post("/v1/login", json={"username": USER, "password": "wrong-password-123"}).status_code
+
+        with mock.patch.object(auth, "credentials_ok", slow_check):
+            with ThreadPoolExecutor(max_workers=30) as pool:
+                codes = list(pool.map(one, range(60)))
+        self.assertLessEqual(len(calls), 5)
+        self.assertEqual(codes.count(401), 5)
+        self.assertEqual(codes.count(429), 55)
+
+    def test_parallel_right_logins_do_not_lock_the_owner_out(self):
+        def one(_):
+            c = TestClient(self.app, client=("198.51.100.7", 50000))
+            return c.post("/v1/login", json={"username": USER, "password": PASSWORD}).status_code
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            codes = list(pool.map(one, range(20)))
+        self.assertEqual(set(codes), {200})
+
+
+class TestLimiterUnit(unittest.TestCase):
+    def setUp(self):
+        self.t = datetime(2026, 12, 28, 15, 0, 0, tzinfo=DHAKA)
+
+    def test_reserve_gives_five_places_then_refuses(self):
+        lim = auth.LoginLimiter()
+        self.assertEqual([lim.reserve("a", self.t) is not None for _ in range(7)], [True] * 5 + [False] * 2)
+
+    def test_release_gives_the_place_back(self):
+        lim = auth.LoginLimiter()
+        tickets = [lim.reserve("a", self.t) for _ in range(5)]
+        self.assertIsNone(lim.reserve("a", self.t))
+        lim.release("a", tickets[0])
+        self.assertIsNotNone(lim.reserve("a", self.t))
+
+    def test_reserving_in_threads_never_passes_the_limit(self):
+        lim = auth.LoginLimiter()
+        with ThreadPoolExecutor(max_workers=30) as pool:
+            got = list(pool.map(lambda _: lim.reserve("a", self.t), range(200)))
+        self.assertEqual(len([g for g in got if g is not None]), 5)
+
+    def test_memory_is_capped_and_empty_addresses_are_dropped(self):
+        lim = auth.LoginLimiter(max_addresses=50)
+        for i in range(500):
+            lim.reserve(f"addr{i}", self.t)
+        self.assertLessEqual(len(lim), 50)
+        later = self.t + timedelta(minutes=16)
+        lim.reserve("fresh", later)
+        self.assertEqual(len(lim), 1)
+
+
 PROTECTED = [
     ("GET", "/v1/home"),
     ("GET", "/v1/orders"),
@@ -291,15 +424,20 @@ class TestHome(AppCase):
         markets = self.client.get("/v1/home", headers=self.auth()).json()["markets"]
         self.assertTrue(all(m["mode"] == "paper" for m in markets))
 
-    def test_orders_waiting_does_not_count_low_balance_orders(self):
+    def test_orders_waiting_counts_only_orders_the_client_can_answer(self):
+        """Lead's decision: leave out low balance orders, block orders and orders the bot sends itself."""
         h = self.auth()
         markets = {m["market"]: m for m in self.client.get("/v1/home", headers=h).json()["markets"]}
         for name, m in markets.items():
             orders = self.client.get("/v1/orders", params={"market": name, "state": "waiting"}, headers=h).json()["orders"]
-            expected = len([o for o in orders if not o["low_balance"]])
+            expected = len([o for o in orders if not o["low_balance"] and o["news_result"] != "block" and o["needs_confirm"]])
             self.assertEqual(m["orders_waiting"], expected, name)
-        dse_all = self.client.get("/v1/orders", params={"market": "dse", "state": "waiting"}, headers=h).json()["orders"]
-        self.assertTrue(any(o["low_balance"] for o in dse_all), "fake data must hold a low balance order")
+        waiting = self.client.get("/v1/orders", params={"state": "waiting"}, headers=h).json()["orders"]
+        self.assertTrue(any(o["low_balance"] for o in waiting), "fake data must hold a low balance order")
+        self.assertTrue(any(o["news_result"] == "block" for o in waiting), "fake data must hold a waiting block order")
+        self.assertTrue(any(not o["needs_confirm"] for o in waiting), "fake data must hold a waiting order the bot sends itself")
+        self.assertEqual(markets["dse"]["orders_waiting"], 2)  # DEMOA (buy) and DEMOC (sell)
+        self.assertEqual(markets["us"]["orders_waiting"], 0)
 
 
 class TestOrders(AppCase):
@@ -400,6 +538,16 @@ class TestOrders(AppCase):
             with self.subTest(params=params):
                 self.assert_error(self.client.get("/v1/orders", params=params, headers=h), 422, "invalid")
 
+    def test_dates_that_do_not_exist_give_422(self):
+        h = self.auth()
+        for bad in ("2026-99-99", "2026-02-30", "2026-13-01", "2026-00-10", "0000-01-01"):
+            with self.subTest(date=bad):
+                self.assert_error(self.client.get("/v1/orders", params={"date": bad}, headers=h), 422, "invalid")
+
+    def test_a_real_leap_day_is_accepted(self):
+        r = self.client.get("/v1/orders", params={"date": "2028-02-29"}, headers=self.auth())
+        self.assertEqual((r.status_code, r.json()), (200, {"orders": []}))
+
 
 class TestOrderDetail(AppCase):
     def detail(self, order_id):
@@ -443,6 +591,44 @@ class TestOrderDetail(AppCase):
         for odd in ("x", "..%2F..%2Fetc", "a" * 500, "%00"):
             with self.subTest(odd=odd):
                 self.assertEqual(self.detail(odd).status_code, 404)
+
+
+class CryptoStore(FakeStore):
+    """A crypto order has a fractional quantity. The contract asks for whole numbers for shares only."""
+
+    def __init__(self, now):
+        super().__init__(now)
+        self._orders.append(fake_store._order(
+            "binance", "USDT", "2026-12-29", "DEMOX", "BUY", qty=0.015, close=40000.0, available=900.0,
+            needs_confirm=False))
+        self._orders.append(fake_store._order(
+            "binance", "USDT", "2026-12-28", "DEMOY", "BUY", state="filled", qty=0.5, close=2000.0, available=1200.0,
+            needs_confirm=False, filled_qty=0.25, filled_price=2001.5))
+
+
+class TestFractionalQuantities(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.app = create_app(load_settings(good_env()), CryptoStore(self.clock), now=self.clock)
+        self.client = TestClient(self.app)
+        self.h = {"Authorization": "Bearer " + self.client.post(
+            "/v1/login", json={"username": USER, "password": PASSWORD}).json()["token"]}
+
+    def test_fractional_quantities_are_served_not_a_500(self):
+        r = self.client.get("/v1/orders", params={"market": "binance"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        by = {o["symbol"]: o for o in r.json()["orders"]}
+        self.assertEqual(by["DEMOX"]["suggested_qty"], 0.015)
+        self.assertEqual(by["DEMOY"]["filled_qty"], 0.25)
+
+    def test_fractional_quantities_in_the_detail(self):
+        r = self.client.get("/v1/orders/binance-2026-12-29-DEMOX-BUY", headers=self.h)
+        self.assertEqual((r.status_code, r.json()["suggested_qty"]), (200, 0.015))
+
+    def test_whole_share_quantities_stay_whole_numbers(self):
+        r = self.client.get("/v1/orders/dse-2026-12-29-DEMOA-BUY", headers=self.h)
+        self.assertIn('"suggested_qty":30,', r.text.replace(" ", ""))
+        self.assertIn('"filled_qty":0,', r.text.replace(" ", ""))
 
 
 class TestErrorsAndRoutes(AppCase):
