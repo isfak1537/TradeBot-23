@@ -7,7 +7,7 @@
 3. All tests must pass on Linux and Windows.
 4. One pull request does one job. Keep it small.
 5. Code that touches money or orders needs a test.
-6. `docs/API.md` changes only after both of us agree.
+6. `docs/API.md` changes only with the team lead's approval. The lead tells the partner about every change.
 7. Never commit a key, password, token, `.env` or `config/approvals.json`.
 
 If a key is ever pushed, cancel it at once and make a new one. Deleting the commit is not enough.

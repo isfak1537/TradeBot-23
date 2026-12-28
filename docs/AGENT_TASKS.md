@@ -40,9 +40,11 @@ Build:
 
 - In `alert` and `live`, money put into open holdings plus a new buy never goes above `max_capital`, and the size of one order is `slot` times the smaller of book value and `max_capital`.
 - If the client lowers the limit while shares are held, there is no new buy and no forced sell.
+- A buy signal with too little room for one share is not hidden and not bought. The report lists it under "Suggested, low balance" with the cost of one share and the amount available. It is not a pending order and changes nothing in the book.
+- The daily loss limit, the 20% loss limit and `max_positions` still give no suggestion at all.
 - `paper` and backtest behave exactly as before.
 
-Done when: tests cover a limit of 5,000 with `start_cash` 100,000, and a limit lowered while shares are held. The existing tests pass unchanged.
+Done when: tests cover a share that costs more than one order, a limit of 5,000 with `start_cash` 100,000, and a limit lowered while shares are held. The existing tests pass unchanged.
 
 ## L2. Separate books
 
@@ -54,10 +56,11 @@ Build:
 
 - Save state per market and mode. Old rows become `paper` and stay readable.
 - A new `alert` or `live` book starts with cash equal to the client's `max_capital` and no holdings.
+- The book also saves `funded`, the total money the client gave it. It starts at `max_capital`. When the limit later rises above `funded`, the difference is added to cash, `funded`, the peak and the previous value, so it counts neither as profit nor as loss. A lower limit changes none of them, and raising it back to the old amount adds nothing.
 - The `paper` book stays when a market moves to `alert` or `live`.
 - L4 moves storage to PostgreSQL, so keep the SQL change small.
 
-Done when: tests prove that paper holdings never appear in alert, and an old database still opens with its paper state.
+Done when: tests prove that paper holdings never appear in alert, an old database still opens with its paper state, and a limit that goes 5,000, 3,000, 5,000, 8,000 adds 3,000 once.
 
 ## L3. Missed days
 
@@ -103,12 +106,16 @@ New tables:
 | `flags` | `stopped` per market, who changed it and when |
 | `messages` | Outbox: kind, title, body, related signal, created, sent, tries |
 | `devices` | Firebase installation id, platform, last seen |
+| `capital_limits` | Every limit the client set per market, with its time, never edited. The newest row counts |
+| `safety` | Per market: mode, requested mode, the six checks, limits, `stop_value`, `capital_used`, `checked_at` |
 | `runs` | Command, market, start, finish, ok, message |
 | `equity` | Value per market, mode, date, for `with_news` and `without_news` |
 
 - Signal id: `market-trade_date-SYMBOL-SIDE`. Writing the same signal twice does nothing.
+- A low balance suggestion is a `signals` row too, with `low_balance` true.
 - DSE and CSE trade Sunday to Thursday. `trade_date` is the next such day. Holidays are unknown, so `trade_date` is only a plan.
-- Write `docs/DATA.md`: each table, who writes it, who reads it. The server writes only `confirmations`, `flags`, `devices` and the signal state.
+- Write `docs/DATA.md`: each table, who writes it, who reads it. The server writes only `confirmations`, `flags`, `devices`, `capital_limits` and the signal state.
+- `core/gate.py` and the book now take the limit from `capital_limits`. The check itself stays the same: no limit above 0 means no `alert`. Remove `max_capital` from `config/approvals.example.json`. `run.py limit <market> <amount>` lets the lead set it before the app exists.
 
 Done when: the backtest gives the same result as before the move, and tests cover an empty database, migrations run twice, a repeated write, two connections writing at once, a crash in the middle of a run, and the server user's limits.
 
@@ -125,7 +132,7 @@ Branch `feat/stop-and-outbox`. Files: `core/daily.py`, `core/notify.py`, `run.py
 - `core/notify.py` writes to `messages` and prints. It sends nothing. The server delivers later.
 - Kinds: `new_order`, `answer_due`, `run_failed`, `loss_limit`, `order_filled`. Titles contain no amounts.
 - Remove all Telegram code, settings and README text.
-- Every `daily` run writes a `runs` row, also when it crashes.
+- Every `daily` run writes a `runs` row, also when it crashes, and updates the market's `safety` row.
 
 Done when: tests cover stop, the 30-second undo, a later resume, a resume from `halted` that does not halt again next day, and a crashing run, and a search for "telegram" finds nothing.
 
@@ -180,6 +187,7 @@ Rule, in this order:
 - Good news alone never creates a buy.
 - Do not set `news_unchecked`. The lead decides it after the fake-money run.
 - Runs after `book.step`. A `block` removes the pending buy but keeps the signal row with its reason.
+- A low balance suggestion gets the same news check and rule, because the client may still buy it.
 - Keep a second paper book without news and save both values in `equity`.
 - `run.py news <market>` checks waiting buys and held shares again. New severe news on a waiting buy changes it to `block` and writes a message.
 
@@ -197,6 +205,7 @@ Problem: the book assumes every order fills at the next open. In `alert` the cli
 - A part-fill keeps the smaller quantity. A part-sell keeps the rest.
 - With no answer, an order expires when the bot handles the next price date. A sell that expired is signalled again if the rule still says sell.
 - A late `filled` for a skipped or expired order corrects the book.
+- `filled` on a low balance suggestion adds the shares to the book. If they cost more than the book's cash, the difference is money the client added: cash becomes 0, and `funded`, the peak and the previous value rise by that amount, so it counts neither as profit nor as loss. There is no new buy while the money put in is above `max_capital`.
 - Refuse a sell above the shares held, and a quantity or price of 0 or less. If shares are not settled yet, say so in the signal.
 
 Done when: tests cover each line, and `paper` without `paper_confirm` and the backtest give the same results as before.
@@ -259,7 +268,7 @@ Branch `feat/api-actions`. Files: `server/`, tests.
 - `filled` replaces the earlier quantity and price, never adds.
 - Check each 409 and 422 case in the contract.
 
-Done when: tests cover the same confirm twice, a part-fill, a late fill after `skipped`, confirm on a `block` order, confirm when `needs_confirm` is false, stop for one market and for `all`, the 30-second undo, resume with a right and a wrong password, and resume from `halted`.
+Done when: tests cover the same confirm twice, a part-fill, a late fill after `skipped`, confirm on a `block` order, confirm when `needs_confirm` is false, a low balance order in the list and its confirm, stop for one market and for `all`, the 30-second undo, resume with a right and a wrong password, resume from `halted`, and the capital limit with a right password, a wrong password, 0, a negative amount and text.
 
 ## P3. App: first six screens
 
@@ -270,6 +279,7 @@ Branch `feat/app-orders`. Files: `app/`, `.github/workflows/app.yml`.
 - Server address comes from `--dart-define=API_URL=...`. Only HTTPS, except localhost during development.
 - The token goes in secure storage and is removed at logout.
 - Show "নকল টাকা" on every order and amount screen while a market is in `paper`.
+- Show a `low_balance` order apart from the normal orders, with the label "Low balance", the cost of one share and the amount available. It has no design yet, so follow the same style.
 - Show when the bot last ran. With no connection, say so and never show old data as new.
 - No price, amount or advice text is written into the app.
 - The `app.yml` workflow runs `flutter analyze` and `flutter test`. Keep `permissions: contents: read`.
@@ -284,7 +294,7 @@ Branch `feat/app-rest`. Files: `app/`. Add the suggestion to the Order screen fr
 - Stop says that the bot will give no buy and no sell signal and that the client looks after the shares. It offers undo for 30 seconds.
 - Resume asks for the password. While `halted`, show how much was lost and that the 20% limit starts again from today's value.
 - News shows whole-market news first, then news per share. Order and Share show `claude_suggestion` with the label "Claude-এর মত, ভুল হতে পারে".
-- Safety is read only.
+- Safety is read only, except the capital limit. To change it, the app asks for the new amount and the password, shows the old and the new amount, and asks once more. It says that the next bot run uses it and that a lower limit sells nothing.
 - Every news item and suggestion opens its source link in the browser.
 
 Done when: widget tests cover each screen, an empty list, and `stopped` and `halted`.
