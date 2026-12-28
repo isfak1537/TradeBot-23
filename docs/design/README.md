@@ -8,7 +8,7 @@ Copy the layout, words, colours and order of information. Values come from the A
 | Main | Today: what to do now |
 | Order | One order and why |
 | Confirm, Skip, Done | Client's answer |
-| Stop | Stop new buys |
+| Stop | Stop buy and sell signals |
 | Shares, Share | Holdings |
 | News | News per share |
 | Result | Paper or real results |

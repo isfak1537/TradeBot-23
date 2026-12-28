@@ -86,7 +86,7 @@ No login. Returns no private data.
 }
 ```
 
-`stopped` means the client pressed Stop. `halted` means the bot hit its 20% loss limit.
+`stopped` means the client pressed Stop. `halted` means the bot stopped itself at its 20% loss limit.
 
 ### GET /v1/orders
 
@@ -149,9 +149,17 @@ Same fields as above, plus the reason and the news behind it.
       "url": "https://example.com/news/1",
       "published": "2026-12-27"
     }
-  ]
+  ],
+  "claude_suggestion": {
+    "stance": "caution",
+    "text": "Example text",
+    "urls": ["https://example.com/news/1"]
+  }
 }
 ```
+
+`claude_suggestion` is `null` when Claude had nothing to say or could not be reached. `stance` is `caution`, `neutral` or `favourable`.
+It is an opinion for the client only. It never changes `news_result`. The app must label it as Claude's opinion that can be wrong.
 
 ### POST /v1/orders/{id}/confirm
 
@@ -177,7 +185,7 @@ Client bought or sold:
 
 Returns the full order. Returns 409 if the order is already `filled`.
 
-### POST /v1/stop and POST /v1/resume
+### POST /v1/stop
 
 `market` is one market or `all`.
 
@@ -186,10 +194,25 @@ Returns the full order. Returns 409 if the order is already `filled`.
 ```
 
 ```json
-{"market": "dse", "stopped": true}
+{"market": "dse", "stopped": true, "undo_until": "2026-12-28T20:14:30+06:00"}
 ```
 
-Stop blocks new buys only. It sells nothing, and sell signals still appear. Resume returns 409 when `halted` is true: that needs a person on the server.
+Stop silences the bot: no new buy signal and no new sell signal. Orders in state `waiting` become `expired`.
+Nothing is sold, and the client looks after the shares held. The app must say so before and after.
+
+### POST /v1/resume
+
+```json
+{"market": "dse", "password": "example-only"}
+```
+
+```json
+{"market": "dse", "stopped": false, "halted": false}
+```
+
+- Works for `stopped` and for `halted`. A wrong password gives 401 and counts as a failed login.
+- Before `undo_until`, `password` is not needed and the expired orders come back as `waiting`. This works for `stopped` only.
+- After a resume from `halted`, the 20% loss limit is measured from the value on that day.
 
 ### GET /v1/positions
 
@@ -236,8 +259,10 @@ Optional filters: `market`, `symbol`.
 }
 ```
 
-`event`: `trading_halt`, `z_category`, `regulator_action`, `audit_problem`, `default_or_fraud`, `earnings`, `dividend`, `other`.
+`event`: `trading_halt`, `z_category`, `regulator_action`, `audit_problem`, `default_or_fraud`, `earnings`, `dividend`,
+`ownership_change`, `price_sensitive`, `policy_or_economy`, `market_move`, `other`.
 `direction`: `good`, `bad`, `neutral`.
+`symbol` is `null` for news about the whole market.
 
 ### GET /v1/results?market=dse
 
