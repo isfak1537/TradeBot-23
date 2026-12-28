@@ -37,6 +37,7 @@ Every error uses the same shape:
 | `placed` | Client placed it at the broker, not filled yet |
 | `filled` | Client gave the real quantity and price, full or partial |
 | `skipped` | Client did not place it |
+| `rejected` | The broker refused it. Only for markets where the bot sends the order |
 | `expired` | The trading day ended with no answer. The bot treats it as not bought or sold |
 
 Only `filled` changes the holdings. A client who forgot to answer can still send `filled` for a `skipped` or `expired` order.
@@ -106,13 +107,17 @@ Optional filters: `market`, `date`, `state`.
       "state": "waiting",
       "filled_qty": 0,
       "filled_price": null,
-      "news_result": "warn"
+      "news_result": "warn",
+      "needs_confirm": true
     }
   ]
 }
 ```
 
 `news_result` is `buy`, `warn`, `block` or `sell`. A `block` order is listed for information only and cannot be confirmed.
+`needs_confirm` is `false` when the bot fills or sends the order itself. The app then shows no confirm button.
+`trade_date` is the planned next trading day. On a holiday the order stays open until the next real trading day ends.
+A market in `paper` mode uses fake money, and the app must say so on every screen that shows an order or an amount.
 
 ### GET /v1/orders/{id}
 
@@ -132,6 +137,7 @@ Same fields as above, plus the reason and the news behind it.
   "filled_qty": 0,
   "filled_price": null,
   "news_result": "warn",
+  "needs_confirm": true,
   "reason": "20-day average crossed above 50-day",
   "news_reason": "Example headline",
   "news_checked": true,
@@ -161,7 +167,7 @@ Client bought or sold:
 {"state": "filled", "qty": 30, "price": 331.5}
 ```
 
-`qty` is the total filled so far and `price` is its average price. A new call replaces the earlier values and never adds to them, so sending the same call twice is safe. Returns the full order. Returns 409 for a `block` order.
+`qty` is the total filled so far and `price` is its average price. A new call replaces the earlier values and never adds to them, so sending the same call twice is safe. Returns the full order. Returns 409 for a `block` order and when `needs_confirm` is `false`.
 
 ### POST /v1/orders/{id}/skip
 

@@ -9,3 +9,5 @@ logs/
 *service-account*.json
 config/approvals.json
 records/
+.claude/settings.local.json
+backups/
