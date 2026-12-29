@@ -2,6 +2,8 @@
 
 One shared core with a plug-in per market. Every market starts in `off` mode.
 
+What we build and why: `docs/PRD.md`. Why it is built this way: `docs/adr/`.
+
 ## Commands (run inside this folder)
 
     python run.py migrate             # create or update the database tables (after every update)
