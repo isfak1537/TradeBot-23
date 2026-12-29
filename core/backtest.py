@@ -86,6 +86,8 @@ def run(cfg, plugin, strategy, h, records):
     s["gate2"] = o["trades"] > 0 and o["pf"] > 1 and o["profit%"] > 0
     s["gate3"] = o["profit%"] > s["hold_out%"]
     s["passed"] = bool(s["gate1"] and s["gate2"] and s["gate3"])
+    if plugin.backtest_note:
+        s["note"] = plugin.backtest_note
     out = path("records", cfg["name"])
     os.makedirs(out, exist_ok=True)
     trades.to_csv(os.path.join(out, "backtest_trades.csv"), index=False)
@@ -107,3 +109,5 @@ def print_report(s):
     print("Gate 2, unseen (PF>1, profit>0):", "PASS" if s["gate2"] else "FAIL")
     print("Gate 3, unseen beats holding:", "PASS" if s["gate3"] else "FAIL")
     print("RESULT:", "PASS" if s["passed"] else "FAIL")
+    if "note" in s:
+        print("Note:", s["note"])

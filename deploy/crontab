@@ -6,7 +6,8 @@
 #
 # No key, password or address belongs in this file. The human writes $HOME/tradebot.env (chmod 600), outside the
 # repository, with "export NAME=value" lines: DATABASE_URL, BACKUP_DATABASE_URL, BACKUP_CHECK_DATABASE_URL and, for the
-# news, ANTHROPIC_API_KEY. The folder TradeBot-23 is in $HOME, with its .venv inside. Make the folder logs/ once.
+# news, ANTHROPIC_API_KEY, and for us
+# ALPACA_PAPER_KEY_ID and ALPACA_PAPER_SECRET. The folder TradeBot-23 is in $HOME, with its .venv inside. Make the folder logs/ once.
 
 SHELL=/bin/sh
 
@@ -22,6 +23,10 @@ SHELL=/bin/sh
 # binance trades every day and its day is the UTC day, which starts at 06:00 in Dhaka.
 10 6  * * *    . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py daily binance >> logs/binance.log 2>&1
 40 6  * * *    . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py watchdog binance >> logs/binance.log 2>&1
+# us: daily and watchdog run after the New York day has ended, so Tuesday to Saturday in Dhaka; the news before the open.
+30 3  * * 2-6  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py daily us >> logs/us.log 2>&1
+0  4  * * 2-6  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py watchdog us >> logs/us.log 2>&1
+0  19 * * 1-5  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py news us >> logs/us.log 2>&1
 # The US market is open 19:30-02:00 Dhaka time in summer and 20:30-03:00 in winter. The command asks the market's
 # calendar itself and ends quietly when there is nothing to do, so these lines are right all year.
 30-59/5 19 * * 1-5  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py execute us >> logs/us.log 2>&1
