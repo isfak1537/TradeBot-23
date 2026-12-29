@@ -6,6 +6,7 @@ from core.broker import NotConnected
 
 class MarketPlugin:
     supports_alert = False
+    report_note = backtest_note = None  # a line that the daily report or the backtest report always says
     has_broker = False  # the bot sends the orders itself and the book takes the broker's fills, key or no key
 
     def __init__(self, cfg):

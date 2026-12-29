@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core import backtest, backup, config, daily, executor, gate, news, notify, repair, restart, watchdog  # noqa: E402
 from core import strategy as strat  # noqa: E402
 from core.records import Records, migrate  # noqa: E402
+from plugins import alpaca_check, global_stocks  # noqa: E402
 
 
 def setup(market):
@@ -103,11 +104,19 @@ def restart_market(records, market):
     print("Saved." if restart.restart(cfg, plugin, records, data, entries, agree) else "Nothing was changed.")
 
 
+def broker_check(market):
+    """The human tries the broker's paper account. It touches no book and no database."""
+    cfg = config.market(market)
+    if cfg["plugin"] != "global_stocks":
+        raise SystemExit(f"[{market.upper()}] broker-check is for the Alpaca paper account: run.py broker-check us")
+    alpaca_check.run(global_stocks.PLUGIN(cfg), input)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Multi-market trading bot")
     ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate", "limit",
                                         "stop", "resume", "remind", "news", "restart",
-                                        "watchdog", "backup", "execute", "repair"])
+                                        "watchdog", "backup", "execute", "repair", "broker-check"])
     ap.add_argument("market", nargs="?")
     ap.add_argument("amount", nargs="?", help="for limit only")
     a = ap.parse_args()
@@ -117,6 +126,11 @@ def main():
         return
     if a.command == "backup":  # it connects by itself, so that a database that is gone is still reported
         backup.run(os.environ, config.path("backups"))
+        return
+    if a.command == "broker-check":
+        if not a.market:
+            raise SystemExit("Name a market: python run.py broker-check us")
+        broker_check(a.market)
         return
     with contextlib.closing(Records()) as rec:
         command(a, rec)

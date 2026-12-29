@@ -201,6 +201,24 @@ sends nothing to the broker. Each `trade` adds a row to `orders` with the key `s
 `execute`, `daily`, `news` and `repair` of one market never change a book or an order at the same time (a session advisory
 lock). `daily` and `news` wait for it; `execute` and `repair` give up.
 
+## US shares (`us`)
+
+- `plugins/global_stocks.py`: the list of 60 shares is in `config/markets.json`; the backtest picks 30 by traded value.
+  The list was written today, so it favours what survived and the backtest looks better than it should.
+- Prices: `https://data.alpaca.markets/v2/stocks/bars`, all US exchanges (`feed=sip`), adjusted for splits and dividends,
+  finished days only, all pages. When Alpaca refuses them the run stops and says to tell the lead. Never another feed.
+- The calendar `/v2/calendar` gives the trading days and hours, read as New York time. The last finished day is the newest
+  one whose close is 15 minutes past; it is the price date that counts as a paper day.
+- Orders: `plugins/alpaca_paper.py`, only `https://paper-api.alpaca.markets`. Whole shares, `day` limit orders. A
+  `client_order_id` is looked up before every send. Before the first order of a run `no_shorting` is set true and
+  `max_margin_multiplier` "1", or nothing is sent. Cash is the smaller of `cash` and `non_marginable_buying_power`.
+- A 403 or 422 answer to an order that then does not exist makes it `rejected`. A lookup answered 404 means not found;
+  anything else is not known. `done_for_day` is open. After 429 the call waits and tries again.
+- Keys: `ALPACA_PAPER_KEY_ID` and `ALPACA_PAPER_SECRET`, from the environment. Without both the market is not connected.
+- Alpaca paper pays no dividends and charges no regulatory fees; the daily report says so.
+- One paper account belongs to one database: order ids repeat when a database starts again.
+- `run.py broker-check us` is for the human, once, before `us` is turned on.
+
 ## Messages and runs
 
 - Kinds: `new_order`, `order_filled`, `answer_due`, `loss_limit`, `run_failed`, `warning` (the real book holds shares

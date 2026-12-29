@@ -41,6 +41,12 @@ total so far and `avg_price` its average. A request that is still being cancelle
 
 `None` means the broker is sure that it has no such order. If it only cannot answer, raise.
 
+## Alpaca paper
+
+`plugins/alpaca_paper.py`, for US shares (`docs/adr/0010`). `python run.py broker-check us` checks with real keys what
+the documentation did not say: whether older prices of all exchanges may be read, what an unknown id answers, and whether
+a repeated `client_order_id` is refused while the first order is open and after it has ended.
+
 ## Adding an adapter
 
 1. Read the broker's current official documentation.
