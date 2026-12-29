@@ -50,6 +50,31 @@
     "cache_dir": "data/cache/cse",
     "z_list": "config/z_category.txt"
   },
-  "binance": {"plugin": "crypto", "mode": "off", "paper_confirm": false, "trading_days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "_note": "week 2"},
+  "binance": {
+    "plugin": "crypto",
+    "currency": "USD",
+    "_currency": "Prices are quoted in USDT; 1 USDT is counted as 1 USD",
+    "trading_days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    "round_the_clock": true,
+    "mode": "off",
+    "paper_confirm": false,
+    "strategy": "sma_20_50",
+    "fee": 0.001,
+    "slot": 0.10,
+    "max_positions": 5,
+    "kill_drawdown": 0.20,
+    "daily_loss_limit": 0.05,
+    "start_cash": 10000,
+    "qty_decimals": 6,
+    "min_order": 10,
+    "history_start": "2024-01-01",
+    "universe_size": 10,
+    "select_days": 60,
+    "split": 0.7,
+    "min_data_ratio": 0.8,
+    "symbols": ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "TRXUSDT", "AVAXUSDT",
+                "LINKUSDT", "DOTUSDT", "LTCUSDT", "BCHUSDT", "UNIUSDT", "ATOMUSDT", "XLMUSDT", "ETCUSDT", "NEARUSDT",
+                "FILUSDT", "APTUSDT"]
+  },
   "us": {"plugin": "global_stocks", "mode": "off", "paper_confirm": false, "trading_days": ["mon", "tue", "wed", "thu", "fri"], "_note": "week 3"}
 }

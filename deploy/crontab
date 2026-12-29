@@ -19,4 +19,7 @@ SHELL=/bin/sh
 0  15 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py daily cse >> logs/cse.log 2>&1
 30 15 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py watchdog dse >> logs/dse.log 2>&1
 30 15 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py watchdog cse >> logs/cse.log 2>&1
+# binance trades every day and its day is the UTC day, which starts at 06:00 in Dhaka.
+10 6  * * *    . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py daily binance >> logs/binance.log 2>&1
+40 6  * * *    . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py watchdog binance >> logs/binance.log 2>&1
 0  2  * * *    . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py backup >> logs/backup.log 2>&1

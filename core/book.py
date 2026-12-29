@@ -1,5 +1,7 @@
 import math
 
+from core import quantity
+
 LEDGER = ("cash", "funded", "peak", "equity")  # the money of a book; with its positions, what an answer can change
 KEPT = ("since", "ignore", "applied", "counted", "limit_funded")  # keys of the state that a run only has to keep
 
@@ -39,7 +41,7 @@ def replay(base, log, taken, floors=None):
                 if late:
                     money["equity"] += qty * t["close"] - cost
                 held = p["qty"] if p else 0
-                total = qty + held
+                total = quantity.add(qty, held)
                 positions[sym] = {"qty": total, "px": (held * p["px"] + qty * price) / total if p else price,
                                   "paid": (held * paid + cost) / total, "d": t["date"], "k": t["k"]}
                 facts[e["take"]] = {"added": added, "ret": None}
@@ -49,7 +51,7 @@ def replay(base, log, taken, floors=None):
                     if not qty:
                         continue
                 elif p is None or qty > p["qty"]:
-                    raise Refused(f"sell of {qty} {sym}, but the book holds {p['qty'] if p else 0}")
+                    raise Refused(f"sell of {quantity.text(qty)} {sym}, but the book holds {quantity.text(p['qty']) if p else 0}")
                 proceeds = qty * price * (1 - fee)
                 money["cash"] += proceeds
                 if late:
@@ -58,7 +60,7 @@ def replay(base, log, taken, floors=None):
                 if qty == p["qty"]:
                     del positions[sym]
                 else:
-                    positions[sym] = dict(p, qty=p["qty"] - qty)
+                    positions[sym] = dict(p, qty=quantity.sub(p["qty"], qty))
         elif "day" in e:
             last_day = e["day"]
             closes.update(e["c"])
@@ -76,6 +78,35 @@ def replay(base, log, taken, floors=None):
                 floors[i] = other["peak"] - other["funded"]
             money["peak"] = max(money["peak"], floors[i] + money["funded"])
     return dict(money, positions=positions), facts
+
+
+def decimals(cfg):
+    """How many decimals a quantity of this market may have; 0 means whole shares."""
+    return cfg.get("qty_decimals", 0)
+
+
+def min_cost(cfg, price):
+    """The least one buy costs with the fee: one share, or the minimum order where fractions are traded."""
+    return (cfg["min_order"] if decimals(cfg) else price) * (1 + cfg["fee"])
+
+
+def buy_qty(cfg, budget, price):
+    """The most shares that `budget` pays for at this price, the fee included. 0 when that is under the minimum."""
+    fee, places = cfg["fee"], decimals(cfg)
+    if not places:
+        return math.floor(budget / (price * (1 + fee)))
+    qty = quantity.down(max(0.0, budget) / (price * (1 + fee)), places)
+    while qty > 0 and qty * price * (1 + fee) > budget:  # the division may be above the true value by a hair
+        qty = quantity.sub(qty, quantity.down(10 ** -places, places))
+    return qty if qty * price >= cfg["min_order"] else 0
+
+
+def price_text(cfg, price):
+    """Two decimals. A coin under 1 USD gets as many as it needs, up to eight."""
+    if not decimals(cfg) or abs(price) >= 1:
+        return f"{price:.2f}"
+    whole, _, part = f"{price:.8f}".rstrip("0").partition(".")
+    return f"{whole}.{part.ljust(2, '0')}"
 
 
 class Book:
@@ -194,6 +225,9 @@ class Book:
 
     def _take_fill(self, row, changed, refused, notes):
         key, sym, qty, price = row["id"], row["symbol"], row["filled_qty"], row["filled_price"]
+        places = decimals(self.cfg)
+        if places:
+            qty = quantity.down(qty, places)
         prior, no = self.taken.get(key), self.refused.get(key)
         if prior and (prior["qty"], prior["price"]) == (qty, price):
             self.refused.pop(key, None)
@@ -211,7 +245,7 @@ class Book:
         try:
             if not (qty > 0 and price > 0):
                 raise Refused("the quantity and the price must be above 0")
-            if qty != int(qty):
+            if not places and qty != int(qty):
                 raise Refused(f"{qty} is not a whole number of shares")
             ledger, facts = replay(self.base, log, {**self.taken, key: t})
         except Refused as why:
@@ -221,7 +255,8 @@ class Book:
             return
         self._apply(log, {**self.taken, key: t}, ledger, facts, changed)
         self.refused.pop(key, None)
-        notes.append(f"{row['side']} {sym}: {qty:g} @ {price:.2f}")
+        amount = quantity.text(qty) if places else f"{qty:g}"
+        notes.append(f"{row['side']} {sym}: {amount} @ {price_text(self.cfg, price)}")
         if facts[key]["added"] > 0:
             notes.append(f"BUY {sym} cost more than the cash: {facts[key]['added']:,.2f} counted as money the client added")
         bought = facts[key].get("bought")
@@ -269,9 +304,9 @@ class Book:
                     budget = min(cfg["slot"] * self.equity_prev, self.cash)
                 else:
                     budget = min(self.room(), o.get("amount", math.inf))
-                qty = math.floor(budget / (r["open"] * (1 + fee)))
+                qty = buy_qty(cfg, budget, float(r["open"]))
                 if qty == 0 and self.limit is not None:
-                    cost = r["open"] * (1 + fee)
+                    cost = min_cost(cfg, r["open"])
                     lowered = o["amount"] >= cost if "amount" in o else self.limit - self.money_in() < cost
                     why = "capital limit was lowered" if lowered else "price jumped above the order amount"
                     events.append(f"Skipped BUY {sym}: {why}")
@@ -279,7 +314,7 @@ class Book:
                     self.cash -= qty * r["open"] * (1 + fee)
                     self.positions[sym] = {"qty": qty, "px": float(r["open"]), "d": d, "k": self.k}
                     fills.append({"date": d, "symbol": sym, "side": "BUY", "qty": qty, "price": float(r["open"]), "reason": o["why"]})
-                    events.append(f"Bought {sym}: {qty} @ {r['open']:.2f}")
+                    events.append(f"Bought {sym}: {quantity.text(qty)} @ {price_text(cfg, r['open'])}")
             else:
                 p = self.positions.get(sym)
                 if p is None:
@@ -298,7 +333,7 @@ class Book:
                 fills.append({"date": d, "symbol": sym, "side": "SELL", "qty": p["qty"], "price": float(r["open"]), "reason": o["why"],
                               "ret": float(ret)})
                 trades.append({"symbol": sym, "entry": p["d"], "exit": d, "entry_px": p["px"], "exit_px": float(r["open"]), "ret": ret, "reason": o["why"]})
-                events.append(f"Sold {sym}: {p['qty']} @ {r['open']:.2f} ({ret * 100:+.1f}%)")
+                events.append(f"Sold {sym}: {quantity.text(p['qty'])} @ {price_text(cfg, r['open'])} ({ret * 100:+.1f}%)")
                 del self.positions[sym]
         self.pending = still
         for s in universe:
@@ -342,7 +377,7 @@ class Book:
                 order = {"sym": s, "side": "BUY", "why": why}
                 if self.limit is not None:
                     available = self.room(held_money + sum(o.get("amount", 0.0) for o in self.pending if o["side"] == "BUY"))
-                    cost = self.last_close[s] * (1 + fee)
+                    cost = min_cost(cfg, self.last_close[s])
                     if available < cost:
                         available = available if available >= 0.01 else 0.0
                         self.low_balance.append({"sym": s, "why": why, "cost": cost, "available": available})
