@@ -6,6 +6,7 @@ import '../session.dart';
 import '../strings.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../parts.dart';
 import 'confirm_screen.dart';
 import 'skip_screen.dart';
 
@@ -114,8 +115,12 @@ class _OrderScreenState extends State<OrderScreen> {
       if (o.newsReason != null || o.news.isNotEmpty) ...[
         const Padding(padding: EdgeInsets.fromLTRB(4, 18, 4, 4), child: Text(Words.newsNote, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
         if (o.newsReason != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text(o.newsReason!, style: const TextStyle(fontSize: 17, height: 1.45))),
-        for (final n in o.news) Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 0), child: Text(n.headline, style: const TextStyle(fontSize: 16, color: Palette.muted))),
+        for (final n in o.news) ...[
+          Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 0), child: Text(n.headline, style: const TextStyle(fontSize: 16, color: Palette.muted))),
+          SourceLink(n.url),
+        ],
       ],
+      if (o.suggestion != null) ClaudeBox(suggestion: o.suggestion!),
       const SizedBox(height: 24),
       ..._actions(o),
     ];

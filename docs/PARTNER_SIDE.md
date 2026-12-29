@@ -69,6 +69,11 @@ Flutter app (P3), checked 2026-12-29:
 - **Font:** Anek Bangla is under the SIL Open Font License 1.1 (Google's font repository), so it may be bundled. It is in `app/assets/fonts/` with its licence.
 - **CI action:** `subosito/flutter-action` v2.24.0 (MIT, active), pinned to its commit in `.github/workflows/app.yml`.
 
+App, other screens (P4), checked 2026-12-29:
+
+- **Package (pub.dev):** `url_launcher` 6.3.3, published by flutter.dev from the `flutter/packages` repository, a "Flutter Favorite". Its licence file is a BSD-style licence ("Copyright 2013 The Flutter Authors"). It opens a link in the phone's browser. Android 11 and newer need a `<queries>` entry for `https` in `AndroidManifest.xml` (added). The chart on Result is drawn with Flutter itself, so no chart package.
+- **Android tools (installed on this PC):** Android SDK platform 36, build-tools 36.0.0, NDK 28.2.13676358, JDK 17 and an emulator image, in `C:\Users\User\develop\android-sdk`. About 5.8 GB. The command-line `sdkmanager` here names packages with `/` (for example `ndk/28.2.13676358`). `flutter config --android-sdk` and `--jdk-dir` point Flutter at them.
+
 Not checked: the app on a real screen. The look is checked only by widget tests until the Android SDK is installed and a phone is connected. The Bangla words were written from memory, with no native review: Raian should read them. There is no web build: Ishfaq left it out until we know the client's phone. PostgreSQL 18 behaviour on Windows (P5) is also not checked.
 
 ## What happens in the back end (learning notes)
@@ -94,3 +99,12 @@ Short notes added as each task is built, so Raian can explain the system. Writte
 - **P3, one answer at a time.** Main numbers each load. If an old, slow answer arrives after a newer one, it is thrown away, so old data can never replace new data.
 - **P3, Bangla digits.** A client may type `১২`. The app turns `০-৯` into `0-9` before it checks and sends the number. The server only ever gets normal numbers.
 - **P3, news not checked.** The order detail says `news_checked`. A buy order where it is false, or missing, shows "খবর দেখা হয়নি" on the Order and Confirm screens. A missing value counts as not checked: when something is unknown, the safer thing is to say so. A sell never shows it, because news never blocks a sell.
+- **P4, four tabs.** Today, Shares, Result and Safety, as in the design. A tab asks the server again every time it opens, so it never shows data from an earlier visit. The Stop button is on every tab.
+- **P4, a wrong password is not an expired login.** The server answers 401 with the same text in both cases. If the app treated every 401 as "log in again", one wrong password on Resume would log the client out. So after a 401 on a call that carries the password, the app asks a harmless question (`/v1/home`) with the token. If that works, the token is good and the password was wrong. If it also gives 401, the login really ended. A suggestion for Ishfaq: a separate error code would be simpler (open).
+- **P4, Stop and undo.** Stop asks first, says that nothing is sold, then sends `stop` for `all`. For 30 seconds the app offers undo, which is a resume with no password. The app does not trust its own clock for this: it always asks the server, and the server says if the time is over. Resume needs the password and is sent for one market at a time, because the contract has no `all` for resume.
+- **P4, halted.** When the bot stopped itself at the loss limit, the screen says so, shows today's value and the stop value from the server, and says the limit starts again from today. The numbers come from the server. The contract has no field for "how much was lost".
+- **P4, the capital limit takes two steps.** Type the amount and the password, then read old and new and say yes once more. Nothing is sent before that second yes. The password stays only in that screen, is cleared after the call, and is never saved.
+- **P4, links.** News links come from outside, so the app opens one only when it is a plain `https` address with no name or password inside. Anything else (for example `javascript:` or `http:`) is not offered as a link at all.
+- **P4, Claude's opinion.** It is shown with the label "Claude-এর মত, ভুল হতে পারে" and never changes a button or an order. The app has no code that reads it for anything except showing it.
+- **P4, what the design has but the contract does not.** The "bot holds at most 10" line, the sell line on a share's price chart, "buy and hold" on Result, a profit percentage, and a whole-market Claude opinion on News. They are left out until `docs/API.md` has a field for them.
+

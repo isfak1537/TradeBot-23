@@ -2,6 +2,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tradebot_app/src/api.dart';
 import 'package:tradebot_app/src/config.dart';
+import 'package:tradebot_app/src/links.dart';
 import 'package:tradebot_app/src/token_store.dart';
 
 import 'fake_server.dart';
@@ -196,6 +197,86 @@ void main() {
       final s2 = setup(token: goodToken);
       await s2.api.home();
       expect(s2.server.seen.map((x) => x.body + x.path + x.query.toString()), isNot(contains(contains(goodPassword))));
+    });
+  });
+
+  group('P4 calls', () {
+    test('a wrong password on resume says WrongPassword and keeps the login', () async {
+      final s = setup(token: goodToken);
+      await expectLater(s.api.resume('dse', password: 'not-the-password'), throwsA(isA<WrongPassword>()));
+      expect(await s.tokens.read(), goodToken);
+    });
+
+    test('a 401 from resume when the token itself is no good is LoginExpired and removes the token', () async {
+      final s = setup(token: goodToken);
+      s.server.tokenValid = false;
+      await expectLater(s.api.resume('dse', password: goodPassword), throwsA(isA<LoginExpired>()));
+      expect(await s.tokens.read(), isNull);
+    });
+
+    test('a wrong password on the capital limit keeps the login too', () async {
+      final s = setup(token: goodToken);
+      await expectLater(s.api.setCapitalLimit('dse', 5000, 'wrong-password-123'), throwsA(isA<WrongPassword>()));
+      expect(await s.tokens.read(), goodToken);
+    });
+
+    test('resume with no password is the undo, and it is refused late without logging out', () async {
+      final s = setup(token: goodToken);
+      await s.api.resume('dse');
+      s.server.undoOpen = false;
+      await expectLater(s.api.resume('dse'), throwsA(isA<WrongPassword>()));
+      expect(await s.tokens.read(), goodToken);
+    });
+
+    test('the password is sent only to resume and the capital limit, and never appears in a thrown error', () async {
+      final s = setup(token: goodToken);
+      await s.api.setCapitalLimit('dse', 5000, goodPassword);
+      await s.api.resume('dse', password: goodPassword);
+      await s.api.stop('all');
+      await s.api.safety('dse');
+      await s.api.news();
+      await s.api.results('dse');
+      for (final seen in s.server.seen) {
+        final withPassword = seen.path == '/v1/capital-limit' || (seen.path == '/v1/resume');
+        expect(seen.body.contains(goodPassword), withPassword ? isTrue : isFalse, reason: seen.path);
+        expect(seen.query.values.any((v) => v.contains(goodPassword)), isFalse);
+      }
+      try {
+        await s.api.setCapitalLimit('dse', 5000, 'wrong-password-123');
+      } catch (e) {
+        expect(e.toString().contains('wrong-password-123'), isFalse);
+      }
+    });
+
+    test('stop, safety, news and results are read from the right paths', () async {
+      final s = setup(token: goodToken);
+      final r = await s.api.stop('all');
+      expect(r.stopped, isTrue);
+      expect(s.server.calls('POST', '/v1/stop').single.json, {'market': 'all'});
+      expect((await s.api.safety('dse')).checks.length, 6);
+      expect((await s.api.news(market: 'dse', symbol: 'DEMOF')).single.symbol, 'DEMOF');
+      expect(s.server.calls('GET', '/v1/news').single.query, {'market': 'dse', 'symbol': 'DEMOF'});
+      expect((await s.api.results('dse')).curve.length, 2);
+    });
+  });
+
+  group('links', () {
+    test('only plain https addresses are opened', () {
+      expect(safeLink('https://example.com/news/1'), isNotNull);
+      for (final bad in [
+        null,
+        '',
+        'http://example.com/news/1',
+        'javascript:alert(1)',
+        'file:///etc/passwd',
+        'intent://x#Intent;scheme=https;end',
+        'https://user:pw@example.com/',
+        'https:///no-host',
+        'example.com/no-scheme',
+        'https://example.com/${'a' * 2100}',
+      ]) {
+        expect(safeLink(bad), isNull, reason: '$bad');
+      }
     });
   });
 }

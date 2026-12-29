@@ -6,6 +6,8 @@ import '../session.dart';
 import '../strings.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../parts.dart';
+import 'news_screen.dart';
 import 'order_screen.dart';
 
 class MainScreen extends StatefulWidget {
@@ -89,6 +91,7 @@ class _MainScreenState extends State<MainScreen> {
           Row(children: [
             Expanded(child: Text(Words.dateLine(session.now()), style: const TextStyle(fontSize: 17, color: Palette.muted))),
             IconButton(key: const Key('refresh'), tooltip: Words.refresh, onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh)),
+            const StopButton(),
             IconButton(key: const Key('logout'), tooltip: Words.logout, onPressed: widget.onLogout, icon: const Icon(Icons.logout)),
           ]),
           if (_loading) const Padding(padding: EdgeInsets.only(top: 80), child: Center(child: CircularProgressIndicator())),
@@ -119,6 +122,12 @@ class _MainScreenState extends State<MainScreen> {
         const Padding(padding: EdgeInsets.fromLTRB(4, 20, 4, 6), child: Text(Words.blockedTitle, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
         for (final o in blocked) _BlockedRow(order: o, onTap: () => _open(o)),
       ],
+      const SizedBox(height: 12),
+      OutlinedButton(
+        key: const Key('open-news'),
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewsScreen())),
+        child: const Text(Words.openNews),
+      ),
       const SizedBox(height: 16),
       for (final m in markets) _MarketRow(market: m),
     ];

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tradebot_app/src/app.dart';
+import 'package:tradebot_app/src/links.dart';
 import 'package:tradebot_app/src/strings.dart';
 
 import 'fake_server.dart';
@@ -13,14 +14,14 @@ const idSell = 'dse-2026-12-29-DEMOC-SELL';
 const idBlock = 'dse-2026-12-29-DEMOD-BUY';
 const idBot = 'us-2026-12-29-DEMOL-BUY';
 
-Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak}) async {
+Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak, LinkOpener? opener}) async {
   t.view.physicalSize = const Size(390, 844);
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   final s = setup(token: token);
   tweak?.call(s.server);
-  await t.pumpWidget(TradeBotApp(api: s.api, now: () => DateTime(2026, 12, 28, 9)));
+  await t.pumpWidget(TradeBotApp(api: s.api, now: () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true));
   await t.pumpAndSettle();
   return S(s.server, s.tokens);
 }
@@ -715,6 +716,443 @@ void main() {
     });
   });
 
+  group('P4: tabs and Stop', () {
+    testWidgets('four tabs open Today, Shares, Result and Safety, each with the Stop button', (t) async {
+      await start(t);
+      expect(key('stop-button'), findsOneWidget);
+      await tap(t, key('tab-shares'));
+      expect(find.text(Words.sharesTitle), findsWidgets);
+      expect(key('stop-button'), findsOneWidget);
+      await tap(t, key('tab-result'));
+      expect(find.text(Words.resultTitle), findsWidgets);
+      expect(key('stop-button'), findsOneWidget);
+      await tap(t, key('tab-safety'));
+      expect(find.text(Words.botCannotOrder), findsOneWidget);
+      expect(key('stop-button'), findsOneWidget);
+      await tap(t, key('tab-today'));
+      expect(find.text(Words.mainTitle(2)), findsOneWidget);
+    });
+
+    testWidgets('Stop asks first and says what it does before anything is sent', (t) async {
+      final s = await start(t);
+      await tap(t, key('stop-button'));
+      expect(key('stop-ask'), findsOneWidget);
+      expect(find.text(Words.noNewOrders), findsOneWidget);
+      expect(find.text(Words.sharesStayYours), findsOneWidget);
+      expect(find.text(Words.botSellsNothing), findsOneWidget);
+      expect(s.server.calls('POST', '/v1/stop'), isEmpty);
+    });
+
+    testWidgets('confirming stops all markets, says shares stay yours, and offers the undo', (t) async {
+      final s = await start(t);
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      expect(s.server.calls('POST', '/v1/stop').single.json, {'market': 'all'});
+      expect(key('stopped-title'), findsOneWidget);
+      expect(find.text(Words.sharesStayYours), findsOneWidget);
+      expect(find.text(Words.botSellsNothing), findsOneWidget);
+      expect(find.text(Words.needPasswordToResume), findsOneWidget);
+      expect(key('undo-stop'), findsOneWidget);
+    });
+
+    testWidgets('a double tap on Stop sends one request', (t) async {
+      final s = await start(t, tweak: (s) => s.slowConfirm = const Duration(milliseconds: 200));
+      await tap(t, key('stop-button'));
+      await t.tap(key('stop-confirm'));
+      await t.tap(key('stop-confirm'), warnIfMissed: false);
+      await t.pumpAndSettle(const Duration(seconds: 1));
+      expect(s.server.calls('POST', '/v1/stop').length, 1);
+    });
+
+    testWidgets('undo sends resume without a password and brings the ask screen back', (t) async {
+      final s = await start(t);
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      await tap(t, key('undo-stop'));
+      final resumes = s.server.calls('POST', '/v1/resume').toList();
+      expect(resumes.length, 2); // one for each market
+      expect(resumes.every((r) => !r.json.containsKey('password')), isTrue);
+      expect(key('stop-ask'), findsOneWidget);
+    });
+
+    testWidgets('an undo that is too late says so and the login stays', (t) async {
+      final s = await start(t);
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      s.server.undoOpen = false;
+      await tap(t, key('undo-stop'));
+      expect(find.text(Words.undoTooLate), findsOneWidget);
+      expect(await s.tokens.read(), goodToken);
+      expect(key('stopped-title'), findsOneWidget);
+    });
+
+    testWidgets('no undo button once the 30 seconds have passed', (t) async {
+      await start(t, tweak: (s) => s.undoUntil = '2026-12-28T08:59:00');
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      expect(key('stopped-title'), findsOneWidget);
+      expect(key('undo-stop'), findsNothing);
+    });
+
+    testWidgets('resuming asks for the password and sends it', (t) async {
+      final s = await start(t, tweak: (s) => s.markets = [market('dse', stopped: true), market('us', mode: 'alert', stopped: true)]);
+      await tap(t, key('stop-button'));
+      expect(key('stopped-title'), findsOneWidget);
+      await t.enterText(key('resume-password'), goodPassword);
+      await tap(t, key('resume-button'));
+      expect(s.server.calls('POST', '/v1/resume').every((r) => r.json['password'] == goodPassword), isTrue);
+      expect(key('stop-ask'), findsOneWidget);
+    });
+
+    testWidgets('the resume password field hides what is typed', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', stopped: true)]);
+      await tap(t, key('stop-button'));
+      expect(t.widget<TextField>(key('resume-password')).obscureText, isTrue);
+    });
+
+    testWidgets('a wrong password is shown, clears the field, counts and keeps the login', (t) async {
+      final s = await start(t, tweak: (s) => s.markets = [market('dse', stopped: true)]);
+      await tap(t, key('stop-button'));
+      await t.enterText(key('resume-password'), 'wrong-password-123');
+      await tap(t, key('resume-button'));
+      expect(find.text(Words.wrongPassword), findsOneWidget);
+      expect(t.widget<TextField>(key('resume-password')).controller!.text, isEmpty);
+      expect(key('stopped-title'), findsOneWidget);
+      expect(await s.tokens.read(), goodToken);
+    });
+
+    testWidgets('resume with an empty password sends nothing', (t) async {
+      final s = await start(t, tweak: (s) => s.markets = [market('dse', stopped: true)]);
+      await tap(t, key('stop-button'));
+      await tap(t, key('resume-button'));
+      expect(s.server.calls('POST', '/v1/resume'), isEmpty);
+      expect(find.text(Words.enterPassword), findsOneWidget);
+    });
+
+    testWidgets('halted: says the bot stopped itself, shows the value, the stop value and the limit from the server', (t) async {
+      final s = await start(t, tweak: (s) => s.markets = [market('dse', halted: true), market('us', mode: 'alert')]);
+      await tap(t, key('stop-button'));
+      expect(key('halted-title'), findsOneWidget);
+      expect(key('halted-dse'), findsOneWidget);
+      expect(find.textContaining('৳82,675'), findsOneWidget); // stop_value from the server
+      expect(find.text(Words.lossLimitRestarts('20')), findsOneWidget);
+      await t.enterText(key('resume-password'), goodPassword);
+      await tap(t, key('resume-button'));
+      expect(s.server.calls('POST', '/v1/resume').single.json, {'market': 'dse', 'password': goodPassword});
+      expect(key('stop-ask'), findsOneWidget);
+    });
+
+    testWidgets('Stop with no connection says so and sends nothing twice', (t) async {
+      final s = await start(t);
+      await tap(t, key('stop-button'));
+      s.server.offline = true;
+      await tap(t, key('stop-confirm'));
+      expect(find.text(Words.noConnection), findsOneWidget);
+      expect(key('stopped-title'), findsNothing);
+    });
+  });
+
+  group('P4: Shares and Share', () {
+    testWidgets('lists the shares with profit from the server, the cash, and a paper banner', (t) async {
+      await start(t);
+      await tap(t, key('tab-shares'));
+      expect(find.text('DEMOF'), findsOneWidget);
+      expect(find.textContaining('+৳30'), findsOneWidget);
+      expect(find.textContaining('৳80,250'), findsWidgets); // cash from /v1/home
+      expect(key('paper-banner'), findsOneWidget);
+    });
+
+    testWidgets('a share that is to be sold says so', (t) async {
+      await start(t, tweak: (s) => s.positions = [Map<String, dynamic>.from(s.positions.first)..['sell_signal'] = true]);
+      await tap(t, key('tab-shares'));
+      expect(find.text(Words.sellFromTomorrow), findsOneWidget);
+    });
+
+    testWidgets('no shares says so for that market', (t) async {
+      await start(t, tweak: (s) => s.positions = []);
+      await tap(t, key('tab-shares'));
+      expect(key('no-shares-dse'), findsOneWidget);
+    });
+
+    testWidgets('a loss is red with a minus, not a plus', (t) async {
+      await start(t, tweak: (s) => s.positions = [Map<String, dynamic>.from(s.positions.first)..['profit'] = -45.5]);
+      await tap(t, key('tab-shares'));
+      expect(find.textContaining('−৳46'), findsOneWidget);
+      expect(find.textContaining('+৳'), findsNothing);
+    });
+
+    testWidgets('no connection shows the problem and no old shares', (t) async {
+      final s = await start(t);
+      s.server.offline = true;
+      await tap(t, key('tab-shares'));
+      expect(find.text(Words.noConnection), findsOneWidget);
+      expect(find.text('DEMOF'), findsNothing);
+    });
+
+    testWidgets('a share opens with its facts, its news, and fake money', (t) async {
+      await start(t);
+      await tap(t, key('tab-shares'));
+      await tap(t, key('share-dse-DEMOF'));
+      expect(find.text('DEMOF'), findsWidgets);
+      expect(find.text(Words.beforeFees), findsOneWidget);
+      expect(find.text('Example share headline'), findsOneWidget);
+      expect(find.text('Example market headline'), findsNothing); // only this share's news
+      expect(key('paper-banner'), findsOneWidget);
+    });
+
+    testWidgets('a share with no news says so', (t) async {
+      await start(t, tweak: (s) => s.newsList = []);
+      await tap(t, key('tab-shares'));
+      await tap(t, key('share-dse-DEMOF'));
+      expect(key('share-no-news'), findsOneWidget);
+    });
+  });
+
+  group('P4: News, links and Claude', () {
+    testWidgets('whole-market news comes first, then news per share', (t) async {
+      await start(t);
+      await tap(t, key('open-news'));
+      final market = t.getTopLeft(find.text('Example market headline')).dy;
+      final share = t.getTopLeft(find.text('Example share headline')).dy;
+      expect(market < share, isTrue);
+      expect(find.text(Words.marketNews), findsOneWidget);
+      expect(find.text(Words.sharesNews), findsOneWidget);
+    });
+
+    testWidgets('no news says so', (t) async {
+      await start(t, tweak: (s) => s.newsList = []);
+      await tap(t, key('open-news'));
+      expect(key('no-news'), findsOneWidget);
+    });
+
+    testWidgets('a source link opens in the browser', (t) async {
+      final opened = <Uri>[];
+      await start(t, opener: (u) async {
+        opened.add(u);
+        return true;
+      }, tweak: (s) => s.newsList = [newsEntry('Example market headline')]);
+      await tap(t, key('open-news'));
+      await tap(t, key('link-https://example.com/news/1'));
+      expect(opened.map((u) => u.toString()), ['https://example.com/news/1']);
+    });
+
+    testWidgets('a link that is not https is not offered, and nothing opens', (t) async {
+      final opened = <Uri>[];
+      await start(t, opener: (u) async {
+        opened.add(u);
+        return true;
+      }, tweak: (s) => s.newsList = [
+            newsEntry('Plain http', url: 'http://example.com/a'),
+            newsEntry('Script', url: 'javascript:alert(1)'),
+          ]);
+      await tap(t, key('open-news'));
+      expect(find.text('Plain http'), findsOneWidget);
+      expect(find.text(Words.readSource), findsNothing);
+      expect(opened, isEmpty);
+    });
+
+    testWidgets('a link the phone cannot open says so', (t) async {
+      await start(t, opener: (u) async => false, tweak: (s) => s.newsList = [newsEntry('Example market headline')]);
+      await tap(t, key('open-news'));
+      await tap(t, key('link-https://example.com/news/1'));
+      expect(find.text(Words.linkFailed), findsOneWidget);
+    });
+
+    testWidgets("Claude's opinion shows with its warning label, its links, and changes nothing", (t) async {
+      final opened = <Uri>[];
+      final s = await start(t, opener: (u) async {
+        opened.add(u);
+        return true;
+      }, tweak: (s) {
+        s.orders.first['claude_suggestion'] = {'stance': 'caution', 'text': 'Example text', 'urls': ['https://example.com/news/9']};
+      });
+      await openOrder(t, idA);
+      expect(find.text(Words.claudeLabel), findsOneWidget);
+      expect(find.text(Words.stance('caution')), findsOneWidget);
+      expect(find.text('Example text'), findsOneWidget);
+      expect(key('order-confirm'), findsOneWidget); // the buttons are the same as without the opinion
+      await tap(t, key('link-https://example.com/news/9'));
+      expect(opened.single.toString(), 'https://example.com/news/9');
+      expect(s.server.calls('POST', '/v1'), isEmpty);
+    });
+
+    testWidgets('no opinion, no box', (t) async {
+      await start(t);
+      await openOrder(t, idA);
+      expect(key('claude-box'), findsNothing);
+    });
+  });
+
+  group('P4: Result', () {
+    testWidgets('shows that the strategy has not passed, the facts, the curve and fake money', (t) async {
+      await start(t);
+      await tap(t, key('tab-result'));
+      expect(find.text(Words.strategyFailed), findsOneWidget);
+      expect(find.text(Words.paperDaysLine(6, 20)), findsOneWidget);
+      expect(key('curve'), findsOneWidget);
+      expect(find.text(Words.withNews), findsOneWidget);
+      expect(find.text(Words.withoutNews), findsOneWidget);
+      expect(key('paper-banner'), findsOneWidget);
+    });
+
+    testWidgets('a strategy that passed says so', (t) async {
+      await start(t, tweak: (s) => s.results['dse']!['backtest_passed'] = true);
+      await tap(t, key('tab-result'));
+      expect(find.text(Words.strategyPassed), findsOneWidget);
+    });
+
+    testWidgets('an empty curve says so instead of drawing', (t) async {
+      await start(t, tweak: (s) => s.results['dse']!['curve'] = <Map<String, dynamic>>[]);
+      await tap(t, key('tab-result'));
+      expect(key('no-curve'), findsOneWidget);
+      expect(key('curve'), findsNothing);
+    });
+
+    testWidgets('a flat curve (one value) does not crash', (t) async {
+      await start(t, tweak: (s) => s.results['dse']!['curve'] = [
+            {'date': '2026-12-27', 'with_news': 100.0, 'without_news': 100.0},
+            {'date': '2026-12-28', 'with_news': 100.0, 'without_news': 100.0},
+          ]);
+      await tap(t, key('tab-result'));
+      expect(key('curve'), findsOneWidget);
+    });
+
+    testWidgets('the chips switch the market', (t) async {
+      final s = await start(t);
+      await tap(t, key('tab-result'));
+      await tap(t, key('market-us'));
+      expect(s.server.calls('GET', '/v1/results').map((c) => c.query['market']).toList(), ['dse', 'us']);
+    });
+
+    testWidgets('no connection shows the problem and no old result', (t) async {
+      final s = await start(t);
+      s.server.offline = true;
+      await tap(t, key('tab-result'));
+      expect(find.text(Words.noConnection), findsOneWidget);
+      expect(find.text(Words.strategyFailed), findsNothing);
+    });
+  });
+
+  group('P4: Safety and the capital limit', () {
+    testWidgets('shows the checks, the limits from the server, and no way to change a loss limit', (t) async {
+      await start(t);
+      await tap(t, key('tab-safety'));
+      expect(find.text(Words.botCannotOrder), findsOneWidget);
+      expect(find.text(Words.checksDone(1, 6)), findsOneWidget);
+      for (final id in ['backtest', 'paper_run', 'client_approval', 'legal_opinion', 'order_route', 'limits_armed']) {
+        expect(key('check-$id'), findsOneWidget);
+      }
+      expect(find.text(Words.dailyLoss('5')), findsOneWidget);
+      expect(find.text(Words.totalLoss('20')), findsOneWidget);
+      expect(find.text(Words.cannotChangeLimit), findsOneWidget);
+      expect(find.byType(TextField), findsNothing); // nothing to type into on this screen
+      expect(key('paper-banner'), findsOneWidget);
+    });
+
+    testWidgets('the mode the lead asked for is shown when it differs', (t) async {
+      await start(t, tweak: (s) => s.safeties['dse']!['requested_mode'] = 'alert');
+      await tap(t, key('tab-safety'));
+      expect(key('mode-asked'), findsOneWidget);
+    });
+
+    testWidgets('a capital limit that is not set says so', (t) async {
+      await start(t, tweak: (s) => s.safeties['dse']!['max_capital'] = null);
+      await tap(t, key('tab-safety'));
+      expect(find.text(Words.capitalNotSet), findsOneWidget);
+    });
+
+    Future<S> toCapital(WidgetTester t, {void Function(FakeServer)? tweak}) async {
+      final s = await start(t, tweak: tweak);
+      await tap(t, key('tab-safety'));
+      await tap(t, key('change-capital'));
+      return s;
+    }
+
+    testWidgets('two steps: nothing is sent until the second yes, and the review shows old and new', (t) async {
+      final s = await toCapital(t);
+      await t.enterText(key('capital-field'), '7500');
+      await t.enterText(key('capital-password'), goodPassword);
+      await tap(t, key('capital-review'));
+      expect(s.server.calls('POST', '/v1/capital-limit'), isEmpty);
+      expect(t.widget<Text>(key('review-old')).data, '৳5,000.00');
+      expect(t.widget<Text>(key('review-new')).data, '৳7,500.00');
+      expect(find.text(Words.nextRunNote), findsOneWidget);
+      expect(find.text(Words.lowerSellsNothing), findsOneWidget);
+      await tap(t, key('capital-save'));
+      final sent = s.server.calls('POST', '/v1/capital-limit').single.json;
+      expect(sent, {'market': 'dse', 'max_capital': 7500, 'password': goodPassword});
+      expect(key('capital-done'), findsOneWidget);
+      await tap(t, key('capital-close'));
+      expect(t.widget<Text>(key('capital-now')).data, '৳7,500'); // reloaded from the server
+    });
+
+    testWidgets('the password field hides what is typed', (t) async {
+      await toCapital(t);
+      expect(t.widget<TextField>(key('capital-password')).obscureText, isTrue);
+    });
+
+    testWidgets('going back from the review sends nothing', (t) async {
+      final s = await toCapital(t);
+      await t.enterText(key('capital-field'), '7500');
+      await t.enterText(key('capital-password'), goodPassword);
+      await tap(t, key('capital-review'));
+      await tap(t, key('capital-back'));
+      expect(key('capital-field'), findsOneWidget);
+      expect(s.server.calls('POST', '/v1/capital-limit'), isEmpty);
+    });
+
+    testWidgets('a wrong password is shown, the password is cleared, and the limit is unchanged', (t) async {
+      final s = await toCapital(t);
+      await t.enterText(key('capital-field'), '7500');
+      await t.enterText(key('capital-password'), 'wrong-password-123');
+      await tap(t, key('capital-review'));
+      await tap(t, key('capital-save'));
+      expect(find.text(Words.wrongPassword), findsOneWidget);
+      expect(t.widget<TextField>(key('capital-password')).controller!.text, isEmpty);
+      expect(s.server.safeties['dse']!['max_capital'], 5000.0);
+      expect(await s.tokens.read(), goodToken);
+    });
+
+    testWidgets('an amount of 0, a minus, letters or nothing is refused before anything is sent', (t) async {
+      final s = await toCapital(t);
+      for (final bad in ['0', '-5', 'abc', '', '1e9', '12.345']) {
+        await t.enterText(key('capital-field'), bad);
+        await t.enterText(key('capital-password'), goodPassword);
+        await tap(t, key('capital-review'));
+        expect(find.text(Words.badAmount), findsOneWidget, reason: bad);
+      }
+      expect(s.server.calls('POST', '/v1/capital-limit'), isEmpty);
+    });
+
+    testWidgets('no password, nothing is sent', (t) async {
+      final s = await toCapital(t);
+      await t.enterText(key('capital-field'), '7500');
+      await tap(t, key('capital-review'));
+      expect(find.text(Words.enterPassword), findsOneWidget);
+      expect(s.server.calls('POST', '/v1/capital-limit'), isEmpty);
+    });
+
+    testWidgets('Bangla digits in the amount are read as numbers', (t) async {
+      final s = await toCapital(t);
+      await t.enterText(key('capital-field'), '৭৫০০');
+      await t.enterText(key('capital-password'), goodPassword);
+      await tap(t, key('capital-review'));
+      await tap(t, key('capital-save'));
+      expect(s.server.calls('POST', '/v1/capital-limit').single.json['max_capital'], 7500);
+    });
+
+    testWidgets('a double tap on the final yes sends one request', (t) async {
+      final s = await toCapital(t, tweak: (s) => s.slowConfirm = const Duration(milliseconds: 200));
+      await t.enterText(key('capital-field'), '7500');
+      await t.enterText(key('capital-password'), goodPassword);
+      await tap(t, key('capital-review'));
+      await t.tap(key('capital-save'));
+      await t.tap(key('capital-save'), warnIfMissed: false);
+      await t.pumpAndSettle(const Duration(seconds: 1));
+      expect(s.server.calls('POST', '/v1/capital-limit').length, 1);
+    });
+  });
+
   group('source rules', () {
     test('no price, amount or advice text is written in the app', () {
       final money = RegExp(r'৳\s*[0-9]|USD\s*[0-9]');
@@ -737,12 +1175,20 @@ void main() {
           expect(text.contains(bad), isFalse, reason: '${f.path} contains $bad');
         }
       }
-      // The only thing the app may send is login, confirm and skip. Nothing about the mode ever leaves the phone.
+      // The only things the app may send are login, confirm, skip, stop, resume and the capital limit.
+      // Nothing about the mode or a loss limit ever leaves the phone.
       final api = File('lib/src/api.dart').readAsStringSync();
       expect(api.contains("'mode'"), isFalse);
       expect(api.contains("'live'"), isFalse);
       final posts = RegExp(r"_send\(\s*'POST',\s*\[([^\]]*)\]").allMatches(api).map((m) => m.group(1)).toList();
-      expect(posts, ["'v1', 'login'", "'v1', 'orders', id, 'confirm'", "'v1', 'orders', id, 'skip'"]);
+      expect(posts, [
+        "'v1', 'login'",
+        "'v1', 'orders', id, 'confirm'",
+        "'v1', 'orders', id, 'skip'",
+        "'v1', 'stop'",
+        "'v1', 'resume'",
+        "'v1', 'capital-limit'",
+      ]);
     });
   });
 }

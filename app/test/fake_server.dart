@@ -57,12 +57,14 @@ Map<String, dynamic> order(
       'claude_suggestion': null,
     };
 
-Map<String, dynamic> market(String name, {String mode = 'paper', bool ok = true, int waiting = 0}) => {
+Map<String, dynamic> market(String name,
+        {String mode = 'paper', bool ok = true, int waiting = 0, bool stopped = false, bool halted = false}) =>
+    {
       'market': name,
       'currency': name == 'us' ? 'USD' : 'BDT',
       'mode': mode,
-      'stopped': false,
-      'halted': false,
+      'stopped': stopped,
+      'halted': halted,
       'prices_date': '2026-12-28',
       'value': 100450.0,
       'cash': 80250.0,
@@ -73,6 +75,61 @@ Map<String, dynamic> market(String name, {String mode = 'paper', bool ok = true,
         'finished_at': '2026-12-28T15:02:00+06:00',
         'message': ok ? '' : 'Data check failed',
       },
+    };
+
+Map<String, dynamic> safety(String name, {String mode = 'paper'}) => {
+      'market': name,
+      'currency': name == 'us' ? 'USD' : 'BDT',
+      'mode': mode,
+      'requested_mode': mode,
+      'max_capital': 5000.0,
+      'capital_used': 1200.0,
+      'daily_loss_limit_pct': 5.0,
+      'total_loss_limit_pct': 20.0,
+      'stop_value': 82675.0,
+      'paper_days': 6,
+      'paper_days_required': 20,
+      'checks': [
+        {'id': 'backtest', 'ok': false},
+        {'id': 'paper_run', 'ok': false},
+        {'id': 'client_approval', 'ok': false},
+        {'id': 'legal_opinion', 'ok': false},
+        {'id': 'order_route', 'ok': false},
+        {'id': 'limits_armed', 'ok': true},
+      ],
+      'checked_at': '2026-12-28T15:02:00+06:00',
+    };
+
+Map<String, dynamic> resultsFor(String name) => {
+      'market': name,
+      'currency': name == 'us' ? 'USD' : 'BDT',
+      'mode': 'paper',
+      'start_value': 100000.0,
+      'value': 100450.0,
+      'change_pct': 0.45,
+      'trades': 4,
+      'wins': 1,
+      'max_drawdown_pct': -1.2,
+      'paper_days': 6,
+      'paper_days_required': 20,
+      'backtest_passed': false,
+      'curve': [
+        {'date': '2026-12-27', 'with_news': 100200.0, 'without_news': 100150.0},
+        {'date': '2026-12-28', 'with_news': 100450.0, 'without_news': 100300.0},
+      ],
+    };
+
+Map<String, dynamic> newsEntry(String headline,
+        {String? symbol, String event = 'other', String direction = 'neutral', String url = 'https://example.com/news/1'}) =>
+    {
+      'market': 'dse',
+      'symbol': symbol,
+      'headline': headline,
+      'event': event,
+      'direction': direction,
+      'url': url,
+      'published': '2026-12-27',
+      'checked_at': '2026-12-28T15:01:00+06:00',
     };
 
 class Seen {
@@ -100,6 +157,8 @@ class FakeServer {
   String? garbage; // when set, every logged-in answer is this text instead of JSON
   String? failWith; // e.g. 'not_allowed': answer the next confirm/skip with 409
   Duration? slowConfirm;
+  String undoUntil = '2026-12-28T09:00:30'; // the app's test clock is 2026-12-28 09:00
+  bool undoOpen = true;
 
   List<Map<String, dynamic>> markets = [market('dse', waiting: 2), market('us', mode: 'alert')];
   List<Map<String, dynamic>> orders = [
@@ -110,6 +169,18 @@ class FakeServer {
     order('dse-2026-12-29-DEMOD-BUY',
         symbol: 'DEMOD', qty: 10, close: 75.0, news: 'block', newsReason: 'Example headline: trading halted'),
     order('us-2026-12-29-DEMOL-BUY', market: 'us', symbol: 'DEMOL', qty: 4, close: 60.0, needsConfirm: false),
+  ];
+  Map<String, Map<String, dynamic>> safeties = {
+    'dse': safety('dse'),
+    'us': safety('us', mode: 'alert'),
+  };
+  Map<String, Map<String, dynamic>> results = {
+    'dse': resultsFor('dse'),
+    'us': resultsFor('us'),
+  };
+  List<Map<String, dynamic>> newsList = [
+    newsEntry('Example market headline', event: 'market_move', direction: 'bad'),
+    newsEntry('Example share headline', symbol: 'DEMOF', event: 'earnings', direction: 'good'),
   ];
   List<Map<String, dynamic>> positions = [
     {
@@ -165,6 +236,47 @@ class FakeServer {
     if (r.method == 'GET' && path == '/v1/positions') {
       final m = r.url.queryParameters['market'];
       return _json({'positions': positions.where((p) => m == null || p['market'] == m).toList()});
+    }
+    if (r.method == 'POST' && path == '/v1/stop') {
+      final body = jsonDecode(r.body) as Map<String, dynamic>;
+      for (final m in markets) {
+        if (body['market'] == 'all' || body['market'] == m['market']) {
+          m['stopped'] = true;
+          for (final o in orders.where((o) => o['market'] == m['market'] && o['state'] == 'waiting')) {
+            o['state'] = 'expired';
+          }
+        }
+      }
+      return _json({'market': body['market'], 'stopped': true, 'undo_until': undoUntil});
+    }
+    if (r.method == 'POST' && path == '/v1/resume') {
+      final body = jsonDecode(r.body) as Map<String, dynamic>;
+      final password = body['password'];
+      final allowed = password == null ? undoOpen : password == goodPassword;
+      if (!allowed) return _error(401, 'unauthorized', 'Login required or token no longer valid');
+      final m = markets.firstWhere((m) => m['market'] == body['market']);
+      m['stopped'] = false;
+      m['halted'] = false;
+      return _json({'market': m['market'], 'stopped': false, 'halted': false});
+    }
+    if (r.method == 'GET' && path == '/v1/safety') {
+      final s = safeties[r.url.queryParameters['market']];
+      return s == null ? _error(404, 'not_found', 'Not found') : _json(s);
+    }
+    if (r.method == 'POST' && path == '/v1/capital-limit') {
+      final body = jsonDecode(r.body) as Map<String, dynamic>;
+      if (body['password'] != goodPassword) return _error(401, 'unauthorized', 'Login required or token no longer valid');
+      if (body['max_capital'] is! num || (body['max_capital'] as num) <= 0) return _error(422, 'invalid', 'A field is missing or wrong');
+      safeties[body['market']]!['max_capital'] = (body['max_capital'] as num).toDouble();
+      return _json({'market': body['market'], 'currency': safeties[body['market']]!['currency'], 'max_capital': (body['max_capital'] as num).toDouble(), 'changed_at': '2026-12-28T09:00:00+06:00'});
+    }
+    if (r.method == 'GET' && path == '/v1/news') {
+      final q = r.url.queryParameters;
+      return _json({'news': newsList.where((n) => (q['market'] == null || n['market'] == q['market']) && (q['symbol'] == null || n['symbol'] == q['symbol'])).toList()});
+    }
+    if (r.method == 'GET' && path == '/v1/results') {
+      final x = results[r.url.queryParameters['market']];
+      return x == null ? _error(404, 'not_found', 'Not found') : _json(x);
     }
     final one = RegExp(r'^/v1/orders/([^/]+)(?:/(confirm|skip))?$').firstMatch(path);
     if (one != null) {

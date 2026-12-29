@@ -32,6 +32,13 @@ class WrongLogin extends ApiException {
   String toString() => 'WrongLogin';
 }
 
+/// The password typed for Resume or the capital limit is wrong (401), and the login itself is still good.
+class WrongPassword extends ApiException {
+  const WrongPassword();
+  @override
+  String toString() => 'WrongPassword';
+}
+
 /// 429: too many failed logins.
 class TooManyAttempts extends ApiException {
   const TooManyAttempts();
@@ -72,6 +79,7 @@ class ApiClient {
     Map<String, String>? query,
     Map<String, dynamic>? body,
     bool loggedIn = true,
+    bool passwordCall = false,
   }) async {
     final headers = {'Accept': 'application/json', if (body != null) 'Content-Type': 'application/json; charset=utf-8'};
     if (loggedIn) {
@@ -93,6 +101,9 @@ class ApiClient {
     final status = response.statusCode;
     if (status == 401) {
       if (!loggedIn) throw const WrongLogin();
+      // A call that carries the password also answers 401 when the password is wrong, with the same text as an
+      // expired token. So ask a harmless question: if the token is still good, it was the password.
+      if (passwordCall && await _tokenStillGood()) throw const WrongPassword();
       await tokens.clear();
       throw const LoginExpired();
     }
@@ -105,6 +116,20 @@ class ApiClient {
     final error = json?['error'];
     final code = error is Map && error['code'] is String ? error['code'] as String : 'server_error';
     throw ApiProblem(status, code);
+  }
+
+  Future<bool> _tokenStillGood() async {
+    final token = await tokens.read();
+    if (token == null) return false;
+    try {
+      final r = await _http
+          .send(http.Request('GET', _uri(['v1', 'home']))..headers.addAll({'Accept': 'application/json', 'Authorization': 'Bearer $token'}))
+          .timeout(timeout);
+      await r.stream.drain<void>();
+      return r.statusCode != 401;
+    } catch (_) {
+      return true; // cannot tell: keep the login, the password is the more likely cause
+    }
   }
 
   Map<String, dynamic>? _decode(http.Response r) {
@@ -159,6 +184,39 @@ class ApiClient {
   Future<Order> skip(String id, String reason) async {
     final json = await _send('POST', ['v1', 'orders', id, 'skip'], body: {'reason': reason});
     return _read(200, () => Order.fromJson(json));
+  }
+
+  /// Stop silences buy and sell signals. It sells nothing. `market` is one market or `all`.
+  Future<StopResult> stop(String market) async {
+    final json = await _send('POST', ['v1', 'stop'], body: {'market': market});
+    return _read(200, () => StopResult.fromJson(json));
+  }
+
+  /// Without a password this is the 30 second undo. With one it is a resume.
+  Future<void> resume(String market, {String? password}) async {
+    final json = await _send('POST', ['v1', 'resume'], body: {'market': market, 'password': ?password}, passwordCall: true);
+    _read(200, () => json['market'] as String);
+  }
+
+  Future<Safety> safety(String market) async {
+    final json = await _send('GET', ['v1', 'safety'], query: {'market': market});
+    return _read(200, () => Safety.fromJson(json));
+  }
+
+  Future<CapitalLimitResult> setCapitalLimit(String market, num amount, String password) async {
+    final json = await _send('POST', ['v1', 'capital-limit'],
+        body: {'market': market, 'max_capital': amount, 'password': password}, passwordCall: true);
+    return _read(200, () => CapitalLimitResult.fromJson(json));
+  }
+
+  Future<List<NewsItem>> news({String? market, String? symbol}) async {
+    final json = await _send('GET', ['v1', 'news'], query: {'market': ?market, 'symbol': ?symbol});
+    return _read(200, () => [for (final n in json['news'] as List<dynamic>) NewsItem.fromJson(n as Map<String, dynamic>)]);
+  }
+
+  Future<Results> results(String market) async {
+    final json = await _send('GET', ['v1', 'results'], query: {'market': market});
+    return _read(200, () => Results.fromJson(json));
   }
 
   Future<List<Position>> positions({String? market}) async {
