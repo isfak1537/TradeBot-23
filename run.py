@@ -1,11 +1,14 @@
 import argparse
+import contextlib
 import importlib
+import math
 import os
 import sys
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import backtest, config, daily, gate, strategy as strat  # noqa: E402
+from core import backtest, config, daily, gate, notify, strategy as strat  # noqa: E402
 from core.records import Records, migrate  # noqa: E402
 
 
@@ -19,16 +22,55 @@ def setup(market):
     return cfg, plugin, strat.load(name), strat.code_hash(name)
 
 
+def set_limit(records, market, text):
+    """The lead's way to set the capital limit before the app exists."""
+    cfg = config.market(market)
+    try:
+        amount = float(text)
+    except (TypeError, ValueError):
+        amount = math.nan
+    if not 0 < amount <= 1e12:  # also false for nan
+        raise SystemExit("The limit must be a number above 0 and at most 1e12, for example: python run.py limit dse 5000")
+    records.set_capital_limit(market, amount)
+    print(f"Capital limit of {market}: {cfg.get('currency', '')} {amount:,.2f}. The next run uses it.")
+
+
+def stop(records, market):
+    """market is one market or "all"."""
+    for name in config.markets() if market == "all" else [config.market(market)["name"]]:
+        now = datetime.now(timezone.utc)
+        undo = records.stop(name, "lead", now) > now  # not so when it was stopped long ago
+        print(f"{name}: {'stopped' if undo else 'already stopped'}. No buy and no sell signal. "
+              "Nothing is sold: look after the shares held.")
+        if undo:
+            print(f"  Undo within 30 seconds: python run.py resume {name}")
+
+
+def resume(records, market):
+    name = config.market(market)["name"]
+    result = records.resume(name, "lead", datetime.now(timezone.utc), password_ok=True)
+    print(f"{name}: " + {"undone": "the stop is undone; its expired orders are waiting again.",
+                         "resumed": "resumed. Orders that expired stay expired; the next run with new prices gives new ones.",
+                         "not_stopped": "not stopped and not halted; nothing changed."}[result])
+
+
 def main():
     ap = argparse.ArgumentParser(description="Multi-market trading bot")
-    ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate"])
+    ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate", "limit",
+                                        "stop", "resume", "remind"])
     ap.add_argument("market", nargs="?")
+    ap.add_argument("amount", nargs="?", help="for limit only")
     a = ap.parse_args()
     if a.command == "migrate":
         done = migrate()
         print(f"Applied migrations: {', '.join(map(str, done))}" if done else "The database is already up to date")
         return
-    rec = Records()
+    with contextlib.closing(Records()) as rec:
+        command(a, rec)
+
+
+def command(a, rec):
+    """Every command that reads or writes the database."""
     if a.command == "status":
         for m in config.markets():
             cfg = config.market(m)
@@ -38,11 +80,29 @@ def main():
         return
     if not a.market:
         raise SystemExit("Name a market, for example: python run.py backtest dse")
+    if a.command == "limit":
+        set_limit(rec, a.market, a.amount)
+        return
+    if a.command == "stop":
+        stop(rec, a.market)
+        return
+    if a.command == "resume":
+        resume(rec, a.market)
+        return
+    if a.command == "remind":
+        if not notify.remind(rec, config.market(a.market), datetime.now(timezone.utc)):
+            print(f"{a.market}: No reminder is due.")
+        return
+    if a.command == "daily":
+        def load():
+            _, plugin, st, h = setup(a.market)
+            return config.approvals(a.market), plugin, st, h
+
+        daily.start(config.market(a.market), rec, load)
+        return
     cfg, plugin, st, h = setup(a.market)
     if a.command == "backtest":
         backtest.print_report(backtest.run(cfg, plugin, st, h, rec))
-    elif a.command == "daily":
-        daily.run(cfg, config.approvals(a.market), plugin, st, h, rec)
     elif a.command == "checks":
         for name, ok, why in gate.live_checks(cfg, config.approvals(a.market), rec, st.name, h, plugin):
             print(f"[{'PASS' if ok else 'FAIL'}] {name}: {why}")

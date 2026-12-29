@@ -1,6 +1,6 @@
 # Partner side: server and app (P1 to P7)
 
-Owner: Raian (`raianrunam`). Reviewer and merger: the team lead, Ishfaq (`@isfak1537`).
+Owner: Raian (`raianrunam`). Reviewer: the team lead, Ishfaq (`@isfak1537`).
 Source of truth for the tasks: `docs/AGENT_TASKS.md`. Source of truth for the server contract: `docs/API.md`.
 This file explains the partner side in plain words and keeps a running record. It does not replace those two files.
 Last updated: 2026-12-28.
@@ -26,7 +26,8 @@ The task list, the order, what each task needs and when it is done are in `docs/
 ## How we work together
 
 - The wait points, the workflow for one task and the rules are in `AGENTS.md`, `CONTRIBUTING.md` and `docs/AGENT_TASKS.md`. Read them there.
-- Only Ishfaq merges. Raian reviews Ishfaq's pull requests.
+- Ishfaq merges. Raian may merge his own pull request after Ishfaq approves it. Raian's agent never merges.
+- Raian reviews Ishfaq's pull requests.
 - If a task needs a change in `docs/API.md`, stop and ask Ishfaq. Nobody edits it alone.
 
 ## Setup status of Raian's PC
@@ -36,7 +37,7 @@ The task list, the order, what each task needs and when it is done are in `docs/
 | Git, GitHub CLI (logged in as `raianrunam`, write access to the repo) | all | Done |
 | Python 3.13, `.venv`, `requirements.txt` | all | Done |
 | `config/approvals.json` (copy of `config/approvals.example.json`) | tests | Done. Raian copied it himself, because the repo's own rule stops the agent doing it. All 17 tests pass |
-| Flutter | P3 | Not installed. Not needed yet. Run `flutter doctor` first when P3 starts. Flutter is not in winget, so it comes from Google's own install steps |
+| Flutter | P3 | Installed 2026-12-29: Flutter 3.50.4 (stable) in `C:\Users\User\develop\flutter`, from Google's official download, on the user PATH. `flutter doctor` still reports no Android SDK (needed to run on an Android phone) and no Visual Studio (only for Windows desktop apps, which we do not build). Android Studio is not installed yet |
 | PostgreSQL 18 | P5 | Not installed. Not needed yet. Available as winget `PostgreSQL.PostgreSQL.18` (18.7). The installer asks for a superuser password, which Raian types himself. Ishfaq's `docs/DATABASE_SETUP.md` (written in L4) says how to create the databases |
 | Firebase project | P6 | Not created |
 | VPS and domain | P7 | Not bought. Ishfaq and the client decide who pays |
@@ -57,11 +58,18 @@ Verified from official or primary pages:
 Suggestions, and what was decided (by Ishfaq, 2026-12-28):
 
 1. **Login lock.** Decided: failed logins are counted per address (pull request #7).
-2. **Log out.** Decided: logout will also cancel the token on the server (P2).
+2. **Log out.** Decided: logout will also cancel the token on the server (pull request #15).
 3. **Browser build.** Decided: the web build is left out until we know the client's phone (P3).
 4. **Paging.** Open: `/v1/orders` and `/v1/news` have no paging. Fine for now, but the contract should say so.
 
-Not checked: Flutter packages and versions (P3 must read the current docs and pin exact versions), and PostgreSQL 18 behaviour on Windows (P5).
+Flutter app (P3), checked 2026-12-29:
+
+- **Packages (pub.dev):** `http` 1.7.0, `flutter_secure_storage` 11.2.0 and `flutter_lints` 6.0.0 fit our Dart 3.14.4. `material_ui` 1.14.0 is the official Material library from the `flutter/packages` repository. In this Flutter, `package:flutter/material.dart` is marked deprecated by the analyzer, so the app uses `material_ui`. All are pinned to exact versions.
+- **Secure storage (its README):** Android 6 (API 23) or newer is needed, and Flutter's default minimum is 24. It says to turn off Android auto-backup, which the app does. Its web storage is "experimental, use at your own risk".
+- **Font:** Anek Bangla is under the SIL Open Font License 1.1 (Google's font repository), so it may be bundled. It is in `app/assets/fonts/` with its licence.
+- **CI action:** `subosito/flutter-action` v2.24.0 (MIT, active), pinned to its commit in `.github/workflows/app.yml`.
+
+Not checked: the app on a real screen. The look is checked only by widget tests until the Android SDK is installed and a phone is connected. The Bangla words were written from memory, with no native review: Raian should read them. There is no web build: Ishfaq left it out until we know the client's phone. PostgreSQL 18 behaviour on Windows (P5) is also not checked.
 
 ## What happens in the back end (learning notes)
 
@@ -75,4 +83,15 @@ Short notes added as each task is built, so Raian can explain the system. Writte
 - **P2, Stop and undo.** Stop turns `waiting` orders into `expired` and remembers which ones. For 30 seconds the client can undo without a password, and exactly those orders come back (never one the client answered meanwhile). After that, resume needs the password and the orders stay expired.
 - **P2, one password check.** Login, resume and the capital limit all use the same check and the same per-address failure count. A wrong password on any of them counts toward the five-failure lock, and a right one gives back only its own place.
 - **P2, what the server never does.** There is still no path to change the mode, a loss limit or an API key. The capital limit is the only setting the client can change, and only with the password.
+- **P3, what the app holds.** Only one secret: the login token, in the phone's secure storage (Keychain on iPhone, encrypted storage on Android). Logout deletes it. The password is sent once at login and is never kept or shown again, and the password box is cleared after a wrong try.
+- **P3, a 401 means "log in again".** Any call that gets 401 removes the token and sends the app back to Login with a message. A lost connection does not log the client out: it only says there is no connection.
+- **P3, never old data as new.** Every refresh first removes the old orders, then asks the server. If the server cannot be reached, the screen says so and shows no orders. Nothing is saved on the phone.
+- **P3, a double tap sends one request.** The button is disabled while a call runs, and the code also refuses a second call. The server treats a repeated confirm as harmless too (P2), so there are three layers.
+- **P3, no price or advice is written in the app.** Every amount comes from the server. The one thing the app works out is the total on the Confirm screen, and it uses the fee the server reported for one share (`one_share_cost` divided by `last_close`), so no fee number is in the code. A test scans the source for written amounts.
+- **P3, the server address.** It is set when the app is built (`--dart-define=API_URL=...`). It must be https, except localhost while developing. An address with a name or password inside is refused.
+- **P3, the app can only send three things:** login, "I placed it" (confirm) and "I did not" (skip). A test checks the code for any other POST, and for a way to send a mode.
+- **P3, coming back to the app.** The phone can keep the app paused for hours, and the client leaves on purpose to place the order at the broker. Flutter tells the app when it comes back to the front (the `resumed` event). Every screen then stays where it is: Main and Order ask the server again, Confirm and Skip keep what was typed. Confirm needs no reload, because an order's price and fee do not change, and the server checks the order's state when the client saves. A late answer for an expired order is allowed. Nothing happens while logged out.
+- **P3, one answer at a time.** Main numbers each load. If an old, slow answer arrives after a newer one, it is thrown away, so old data can never replace new data.
+- **P3, Bangla digits.** A client may type `১২`. The app turns `০-৯` into `0-9` before it checks and sends the number. The server only ever gets normal numbers.
+- **P3, news not checked.** The order detail says `news_checked`. A buy order where it is false, or missing, shows "খবর দেখা হয়নি" on the Order and Confirm screens. A missing value counts as not checked: when something is unknown, the safer thing is to say so. A sell never shows it, because news never blocks a sell.
 - **Logout, a token needs its own id.** A token is only a signed note, so the server cannot "take it back". On logout the server writes the token's own id (`jti`) on a list of cancelled ids, and refuses any token whose id is on it. Every token gets a random id, because two logins in the same second would otherwise give the same token and one logout would end both phones. An id stays on the list only until its token would have expired anyway. The list is in memory, so a server restart forgets it and a cancelled token works again until it expires. P5 must move the list to the database.
