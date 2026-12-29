@@ -460,6 +460,26 @@ class TestDaily(Daily):
             self.assertIn("Alpaca paper pays no dividends and charges no regulatory fees", report)
             self.assertEqual({r["trade_date"] for r in self.rec.signals("us") if r["state"] == "waiting"}, {then})
 
+    def test_a_run_that_passes_the_open_gives_the_next_session(self):
+        clock = {"now": ny("2026-12-15", "09:25")}
+
+        class Moving(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock["now"].astimezone(tz)
+
+        real = daily.look
+
+        def slow(*args):
+            clock["now"] = ny("2026-12-15", "09:34")
+            return real(*args)
+
+        plugin = self.plugin("2026-12-15", "09:25")
+        with mock.patch.object(daily, "datetime", Moving), mock.patch.object(daily, "look", slow), \
+                contextlib.redirect_stdout(io.StringIO()):
+            daily.run(self.cfg, {}, plugin, self.script, self.h, self.rec, sleep=lambda s: None)
+        self.assertEqual({r["trade_date"] for r in self.rec.signals("us") if r["state"] == "waiting"}, {"2026-12-16"})
+
     def test_a_part_fill_a_rejected_order_and_a_repeated_order(self):
         self.daily("2026-12-14")
         self.execute("2026-12-15")
