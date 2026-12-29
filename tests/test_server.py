@@ -13,6 +13,7 @@ from unittest import mock
 import jwt
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from server import auth, make_hash  # noqa: E402
@@ -284,6 +285,48 @@ class TestLoginLimitPerAddress(AppCase):
         self.assert_error(self.attempt(c, PASSWORD), 429, "too_many_attempts")
         self.clock.advance(minutes=15, seconds=1)
         self.assertEqual(self.attempt(c, PASSWORD).status_code, 200)
+
+
+class TestLoginLimitIPv6AndProxy(AppCase):
+    """Task P7. One home or phone usually gets a whole IPv6 /64, so the /64 is one address for the limit."""
+
+    def attempt(self, address, password, headers=None, app=None):
+        c = TestClient(app or self.app, client=(address, 50000))
+        return c.post("/v1/login", json={"username": USER, "password": password}, headers=headers or {})
+
+    def fail_five_times(self, address, **kw):
+        for _ in range(5):
+            self.assert_error(self.attempt(address, "wrong-password-123", **kw), 401, "unauthorized")
+
+    def behind_proxy(self):
+        return ProxyHeadersMiddleware(self.app, trusted_hosts="127.0.0.1")  # what the service file asks uvicorn for
+
+    def test_changing_the_address_inside_one_64_does_not_give_new_attempts(self):
+        for i in range(5):
+            self.attempt(f"2001:db8:1:2::{i + 1}", "wrong-password-123")
+        self.assert_error(self.attempt("2001:db8:1:2:aaaa::9", PASSWORD), 429, "too_many_attempts")
+
+    def test_another_64_is_not_locked(self):
+        self.fail_five_times("2001:db8:1:2::1")
+        self.assertEqual(self.attempt("2001:db8:1:3::1", PASSWORD).status_code, 200)
+
+    def test_ipv4_written_as_ipv6_is_one_address_not_one_shared_block(self):
+        self.fail_five_times("::ffff:203.0.113.9")
+        self.assert_error(self.attempt("203.0.113.9", PASSWORD), 429, "too_many_attempts")
+        self.assertEqual(self.attempt("::ffff:198.51.100.7", PASSWORD).status_code, 200)
+
+    def test_behind_the_proxy_a_stranger_does_not_lock_the_client_out(self):
+        app = self.behind_proxy()
+        self.fail_five_times("127.0.0.1", headers={"X-Forwarded-For": "203.0.113.9"}, app=app)
+        owner = {"X-Forwarded-For": "198.51.100.7"}
+        self.assertEqual(self.attempt("127.0.0.1", PASSWORD, headers=owner, app=app).status_code, 200)
+
+    def test_an_address_header_that_did_not_come_from_the_proxy_is_ignored(self):
+        app = self.behind_proxy()
+        for i in range(5):
+            self.attempt("203.0.113.9", "wrong-password-123", headers={"X-Forwarded-For": f"10.0.0.{i}"}, app=app)
+        r = self.attempt("203.0.113.9", PASSWORD, headers={"X-Forwarded-For": "10.0.0.99"}, app=app)
+        self.assert_error(r, 429, "too_many_attempts")
 
 
 class TestLoginLimitUnderParallelRequests(AppCase):

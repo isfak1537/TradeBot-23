@@ -1,0 +1,8 @@
+# HTTPS in front of the API server. Steps: docs/DEPLOY.md. Copy to /etc/caddy/Caddyfile
+# Change api.example.com to your domain. Caddy gets and renews the certificate by itself.
+api.example.com {
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy 127.0.0.1:8000
+}
