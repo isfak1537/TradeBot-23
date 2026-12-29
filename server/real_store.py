@@ -293,8 +293,10 @@ class RealStore(Store):
             curve = rec.equity(market, book)
             report = rec.latest_report(market, cfg.get("strategy", ""))
             state = rec.get_state(market, book) or {}
-            since = state.get("since")
-            trades = [o for o in rec.orders(market) if o[5] in BOOK_MODES[book] and o[3] > 0 and (not since or o[0] >= since)]
+            # A paper book that started over (paper_confirm switch) keeps the date in `since`: older days are not its own.
+            since = state.get("since") if book == "paper" else None
+            curve = [p for p in curve if not since or p["date"] >= since]
+            returns = rec.sale_returns(market, book, since)
         start = float(curve[0]["start_value"]) if curve else 0.0
         value = float(curve[-1]["with_news"]) if curve else 0.0
         peak, worst = 0.0, 0.0
@@ -302,34 +304,15 @@ class RealStore(Store):
             peak = max(peak, float(p["with_news"]))
             if peak:
                 worst = min(worst, (float(p["with_news"]) / peak - 1) * 100)
-        sells = [t for t in trades if t[2] == "SELL"]
         return {"market": market, "currency": currency, "mode": mode, "start_value": start, "value": value,
                 "change_pct": round((value / start - 1) * 100, 2) if start else 0.0,
-                "trades": len(sells), "wins": self._wins(trades, cfg.get("fee", 0.0)),
+                "trades": len(returns), "wins": sum(1 for r in returns if r > 0),
                 "max_drawdown_pct": round(worst, 2),
                 "paper_days": int(safety["paper_days"]),
                 "paper_days_required": int(safety["paper_days_required"]),
                 "backtest_passed": bool(report and report["passed"]),
                 "curve": [{"date": p["date"], "with_news": float(p["with_news"]), "without_news": float(p["without_news"])}
                           for p in curve]}
-
-    @staticmethod
-    def _wins(trades, fee: float) -> int:
-        """A sale wins when, after the fee on both sides, it sold for more than the average cost of that share."""
-        held: dict[str, list[float]] = {}  # symbol -> [qty, total cost]
-        wins = 0
-        for _, symbol, side, qty, price, _, _ in trades:  # already in date order
-            have = held.setdefault(symbol, [0.0, 0.0])
-            if side == "BUY":
-                have[0] += qty
-                have[1] += qty * price * (1 + fee)
-            elif have[0] > 0:
-                cost = have[1] / have[0]
-                if price * (1 - fee) > cost:
-                    wins += 1
-                have[1] -= cost * min(qty, have[0])
-                have[0] -= min(qty, have[0])
-        return wins
 
     def register_device(self, installation_id, platform):
         if not self._text_ok(installation_id, 256):

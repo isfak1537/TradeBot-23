@@ -238,6 +238,14 @@ class Records:
         """The client says this order was not filled after all. The bot deletes nothing: a row with qty 0 is not a trade."""
         self.db.execute("UPDATE orders SET qty = 0, ret = NULL WHERE key = %s", (f"sig:{signal_id}",))
 
+    def sale_returns(self, market, book, since=None):
+        """The return after fees of each sale in this book ("paper" or "real"), from the date `since` when given.
+        A buy has no return, and a fill the client took back has qty 0, so neither is a sale."""
+        rows = self.db.execute("SELECT ret FROM orders WHERE market=%s AND mode = ANY(%s) AND side = 'SELL' AND qty > 0 "
+                               "AND ret IS NOT NULL AND date >= coalesce(%s::date, '-infinity') ORDER BY date",
+                               (market, BOOK_MODES[book], since))
+        return [float(r[0]) for r in rows]
+
     def orders(self, market):
         """[(date, symbol, side, qty, price, mode, reason)]"""
         rows = self.db.execute("SELECT date, symbol, side, qty, price, mode, reason FROM orders WHERE market=%s "

@@ -165,7 +165,7 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
 
     @v1.post("/devices", response_model=DeviceResponse)
     def devices(body: DeviceRequest):
-        return {"registered": store.register_device(body.installation_id, body.platform)}  # the id is never logged
+        return {"registered": guarded(store.register_device, body.installation_id, body.platform)}  # the id is never logged
 
     app.include_router(v1)
     return app

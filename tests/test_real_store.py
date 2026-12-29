@@ -287,6 +287,42 @@ class TestReadsFromTheDatabase(RealCase):
         trades = self.get("/v1/results", params={"market": "dse"}).json()
         self.assertEqual((trades["trades"], trades["wins"]), (0, 0))
 
+    def test_the_curve_and_the_drawdown_start_at_since_too(self):
+        # An old book (before a paper_confirm switch) rose to 130000 and fell to 90000. The new book starts on 12-15.
+        for day, value in (("2026-12-08", 100000.0), ("2026-12-10", 130000.0), ("2026-12-12", 90000.0)):
+            self.rec.put_equity("dse", "paper", "paper", day, value, 50000.0, 100000.0)
+        before = self.get("/v1/results", params={"market": "dse"}).json()
+        self.assertEqual(before["curve"][0]["date"], "2026-12-08")  # no since yet: everything counts
+        self.rec.put_state("dse", dict(self.rec.get_state("dse"), since="2026-12-15"))
+        r = self.get("/v1/results", params={"market": "dse"}).json()
+        self.assertEqual([p["date"] for p in r["curve"]], ["2026-12-27", "2026-12-28"])
+        self.assertEqual(r["max_drawdown_pct"], 0.0)  # the old fall is not this book's
+        self.assertEqual((r["start_value"], r["value"]), (100000.0, 100450.0))
+
+    def test_trades_and_wins_come_from_the_return_of_each_sale(self):
+        def sale(sig, qty, price, ret, day):
+            self.rec.put_fill(sig, "dse", "paper", {"date": day, "symbol": "DEMOX", "side": "SELL", "qty": qty,
+                                                    "price": price, "reason": "t", "ret": ret})
+        self.rec.put_fill("b1", "dse", "paper", {"date": "2026-12-19", "symbol": "DEMOX", "side": "BUY", "qty": 5,
+                                                 "price": 100.0, "reason": "t"})
+        sale("s1", 1, 90.0, 0.05, "2026-12-20")   # the price looks like a loss, the bot's own return says win
+        sale("s2", 1, 120.0, 0.02, "2026-12-21")
+        sale("s3", 1, 80.0, 0.01, "2026-12-22")    # again the return, not the price, decides
+        sale("s4", 1, 130.0, -0.01, "2026-12-23")  # a high price, but a loss after fees
+        r = self.get("/v1/results", params={"market": "dse"}).json()
+        self.assertEqual((r["trades"], r["wins"]), (4, 3))
+
+    def test_a_real_book_sale_is_not_counted_in_the_paper_results(self):
+        self.rec.put_fill("r1", "dse", "alert", {"date": "2026-12-20", "symbol": "DEMOX", "side": "SELL", "qty": 2,
+                                                 "price": 120.0, "reason": "t", "ret": 0.1})
+        self.assertEqual(self.get("/v1/results", params={"market": "dse"}).json()["trades"], 0)
+
+    def test_a_device_id_with_a_nul_byte_gives_422_and_saves_nothing(self):
+        r = self.post("/v1/devices", {"installation_id": "abc\u0000def", "platform": "android"})
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "invalid"))
+        self.assertEqual(self.table("SELECT count(*) FROM devices")[0][0], 0)
+        self.assertEqual(self.post("/v1/devices", {"installation_id": "abc-def", "platform": "android"}).status_code, 200)
+
     def test_paper_results_start_from_the_date_the_paper_book_started(self):
         old = {"date": "2026-11-01", "symbol": "DEMOX", "side": "SELL", "qty": 5, "price": 110.0, "reason": "t", "ret": 0.1}
         self.rec.put_fill("sig-old", "dse", "paper", old)
