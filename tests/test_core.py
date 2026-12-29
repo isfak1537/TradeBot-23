@@ -346,6 +346,7 @@ class TestCapitalLimit(Base):
 class TestCapitalLimitDaily(DBBase):
     def setUp(self):
         super().setUp()
+        self.cfg["news_unchecked"] = "buy"  # these tests have no news check; without it no alert buy passes
         os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
         with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w") as f:
             json.dump([f"S{i:02d}" for i in range(30)], f)
@@ -414,6 +415,7 @@ class Script:
 class TestSeparateBooks(DBBase):
     def setUp(self):
         super().setUp()
+        self.cfg["news_unchecked"] = "buy"  # these tests have no news check; without it no alert buy passes
         os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
         with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w") as f:
             json.dump([f"S{i:02d}" for i in range(30)], f)

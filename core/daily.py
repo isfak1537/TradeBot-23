@@ -1,10 +1,12 @@
+import copy
 import json
 import math
 import os
 import time
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
-from core import gate, notify, signals
+from core import gate, news as newsdesk, notify, signals
 from core.book import Book
 from core.config import path
 
@@ -99,18 +101,19 @@ def unsent_lines(unsent, book, frames, last):
     return lines
 
 
-def run(cfg, appr, plugin, strategy, h, records, today=None, now=None, sleep=time.sleep):
+def run(cfg, appr, plugin, strategy, h, records, today=None, now=None, sleep=time.sleep, news=None):
     """One daily run with everything already loaded."""
-    return start(cfg, records, lambda: (appr, plugin, strategy, h), today, now, sleep)
+    return start(cfg, records, lambda: (appr, plugin, strategy, h), today, now, sleep, news)
 
 
-def start(cfg, records, load, today=None, now=None, sleep=time.sleep):
+def start(cfg, records, load, today=None, now=None, sleep=time.sleep, news=None):
     """One daily run with its row in `runs`. The row is saved first, so that also a failure while loading is recorded.
-    load() returns (approvals, plug-in, strategy, strategy hash). now is when the run started."""
+    load() returns (approvals, plug-in, strategy, strategy hash). now stands in for the clock in tests; the trade date
+    is worked out when the run is saved, after the news step. news is a core.news_client.Claude, or None without a key."""
     run_id = records.start_run("daily", cfg["name"])
     try:
         appr, plugin, strategy, h = load()
-        text, problem = _run(cfg, appr, plugin, strategy, h, records, today, now or datetime.now(timezone.utc), sleep)
+        text, problem = _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news)
     except BaseException as e:
         _failed(cfg, records, run_id, e)
         raise
@@ -152,7 +155,7 @@ def _undo_wait(records, market):
     return max(0.0, (flag["undo_until"] - datetime.now(timezone.utc)).total_seconds())
 
 
-def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep):
+def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
     """Returns (report or None, why the run failed or None)."""
     name = cfg["name"].upper()
     mode, fails = gate.resolve_mode(cfg, appr, records, strategy.name, h, plugin)
@@ -194,15 +197,19 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep):
             safety()
         box.flush()
         return None, "আজকের দাম পাওয়া যায়নি, তাই কিছু করা হয়নি"
+    findings = None
     while True:
         wait = _undo_wait(records, cfg["name"])
         if not wait:
+            if findings is None:  # no transaction is open while Claude is asked
+                findings = look(cfg, plugin, strategy, records, universe, data, today, mode, news)
             with records.transaction():
+                records.lock_book(cfg["name"])
                 records.lock_flags()  # a stop pressed from here on is applied after this run is saved
                 if not _undo_wait(records, cfg["name"]):
                     records.expire_signals(cfg["name"], "paper" if real else "real")  # the book this run does not use
                     text, problem = process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode,
-                                                     lines, now, box)
+                                            lines, now or datetime.now(timezone.utc), box, findings)
                     safety()
                     break
             continue
@@ -212,14 +219,18 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep):
     return text, problem
 
 
-def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines, now, box):
-    """Run the book over the loaded data and save it. Returns (report, why the run failed)."""
+def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name):
+    """One book over the dates it has not processed. It reads and computes, and writes nothing, so it can also tell
+    before the news step which shares will need news. Returns None when the newest date is already processed."""
     name = cfg["name"].upper()
     real = mode in ("alert", "live")
     dates = sorted({d for df in data.values() for d in df["date"]})
     latest = dates[-1]
-    book_name = "real" if real else "paper"
     state = records.get_state(cfg["name"], book_name)
+    if book_name == "nonews":  # the paper book without news: a fresh copy whenever the two are not at the same date
+        paper = records.get_state(cfg["name"])
+        if state is None or state.get("last_date") != (paper or {}).get("last_date"):
+            state = copy.deepcopy(paper)
     # The client's limit applies to real money only. Paper and backtest run without it.
     limit = records.capital_limit(cfg["name"]) if real else None
     if real and limit is None:  # the gate refuses real modes without one
@@ -228,8 +239,8 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         state = fund(state, limit)
     book = Book(cfg, plugin, state, limit=limit)
     if latest <= book.last_date:
-        print(f"[{name}] already processed {book.last_date}; run again after the next close")
-        return None, None
+        return None
+    s = SimpleNamespace(book=book, state=state, last_date=book.last_date, stuck=None)
     flag = records.flags(cfg["name"])
     stopped = bool(flag and flag["stopped"])
     marker = flag["resumed_at"] if flag else None
@@ -245,11 +256,10 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     if book.last_date and sum(d <= book.last_date for d in dates) < MIN_PAST_DATES:
         gap = f"The gap is too long: the last processed date is {book.last_date} and the loaded history cannot cover it."
         if real and book.positions:
-            held = [f"  {s}: {p['qty']}" for s, p in book.positions.items()]
-            text = "\n".join(lines + [gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held)
-            box.report(text)
-            box.run_failed()
-            return None, "অনেক দিন চালু ছিল না, তাই bot কিছু বদলায়নি"
+            held = [f"  {sym}: {p['qty']}" for sym, p in book.positions.items()]
+            s.stuck = ([gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held,
+                       "অনেক দিন চালু ছিল না, তাই bot কিছু বদলায়নি")
+            return s
         dropped = [o["sym"] for o in book.pending if o["side"] == "BUY"]
         book.pending = [o for o in book.pending if o["side"] == "SELL"]
         book.k += len(todo) - 1  # those trading days have passed, so held shares are settled
@@ -262,28 +272,65 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     good = [d for d in todo if have[d] >= cfg["min_data_ratio"] * len(universe)]
     bad = [d for d in todo if d not in good]
     if not good:
-        text = "\n".join(lines + [f"Data check FAILED: only {have[d]}/{len(universe)} shares have data for {d}. Bot did nothing today." for d in bad])
-        box.report(text)
-        box.run_failed()
-        return None, "আজকের দাম পাওয়া যায়নি, তাই কিছু করা হয়নি"
+        s.stuck = ([f"Data check FAILED: only {have[d]}/{len(universe)} shares have data for {d}. Bot did nothing today."
+                    for d in bad], "আজকের দাম পাওয়া যায়নি, তাই কিছু করা হয়নি")
+        return s
     last = good[-1]
-    frames = {s: strategy.prepare(df).set_index("date") for s, df in data.items()}
-    missed_rows = []
+    frames = {sym: strategy.prepare(df).set_index("date") for sym, df in data.items()}
+    missed_rows, values = [], []
 
     def missed(d, orders, low_balance):
         # Never shown as an order, so it must never look like a new one.
         missed_rows.extend(signals.rows(cfg, book, mode, d, orders, low_balance, state="expired"))
 
     def valued(d):
-        start = state["funded"] if real else cfg["start_cash"]
-        records.put_equity(cfg["name"], book_name, mode, d, book.equity_prev, book.cash, start)
+        values.append((d, book.equity_prev, book.cash))
 
     # Stopped: no date gives a signal. Just resumed: only the newest date does.
     quiet = set(good) if stopped else set(good[:-1]) if resumed else set()
     fills, events, unsent, hit = catch_up(book, good, frames, universe, strategy, real, missed, valued,
                                           quiet=quiet, restart=resumed and book.halted)
+    events = [f"{d}: {e}" if len(good) > 1 else e for d, e in events]
+    s.__dict__.update(stopped=stopped, marker=marker, dropped_by_stop=dropped_by_stop, notes=notes, good=good, bad=bad,
+                      have=have, last=last, frames=frames, fills=fills, events=events, unsent=unsent, hit=hit,
+                      missed=missed_rows, values=values)
+    return s
+
+
+def look(cfg, plugin, strategy, records, universe, data, today, mode, claude):
+    """The news step: find the shares with a dry run of the book, then ask Claude about them."""
+    s = step_book(cfg, plugin, strategy, records, universe, data, mode, "real" if mode in ("alert", "live") else "paper")
+    if s is None or s.stuck or s.stopped:
+        return newsdesk.Findings(claude, today)
+    buys = [o["sym"] for o in s.book.pending if o["side"] == "BUY"] + [x["sym"] for x in s.book.low_balance]
+    return newsdesk.gather(claude, records, cfg["name"], buys, list(s.book.positions), today)
+
+
+def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines, now, box, findings):
+    """Run the book over the loaded data and save it. Returns (report, why the run failed)."""
+    name = cfg["name"].upper()
+    real = mode in ("alert", "live")
+    book_name = "real" if real else "paper"
+    # The paper book without news is stepped first: it starts as a copy of the paper book before this run.
+    twin = None if real else step_book(cfg, plugin, strategy, records, universe, data, mode, "nonews")
+    s = step_book(cfg, plugin, strategy, records, universe, data, mode, book_name)
+    if s is None:
+        print(f"[{name}] already processed {records.get_state(cfg['name'], book_name)['last_date']}; "
+              "run again after the next close")
+        return None, None
+    if s.stuck:
+        text, problem = s.stuck
+        box.report("\n".join(lines + text))
+        box.run_failed()
+        return None, problem
+    book, state, stopped, good, bad, have, last = s.book, s.state, s.stopped, s.good, s.bad, s.have, s.last
+    frames, fills, events, unsent, hit, notes = s.frames, s.fills, s.events, s.unsent, s.hit, s.notes
+    marker, dropped_by_stop, missed_rows = s.marker, s.dropped_by_stop, s.missed
     many = len(good) > 1
-    events = [f"{d}: {e}" if many else e for d, e in events]
+    without = {d: value for d, value, _ in twin.values} if twin and not twin.stuck else {}
+    for d, value, cash in s.values:
+        records.put_equity(cfg["name"], book_name, mode, d, value, cash, state["funded"] if real else cfg["start_cash"],
+                           without=without.get(d))
     recorded = 0
     for fl in fills:
         if records.add_order(cfg["name"], mode, fl):
@@ -291,6 +338,10 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         else:
             events.append(f"Duplicate order blocked: {fl['symbol']} {fl['side']} {fl['date']}")
     current = [] if stopped else signals.rows(cfg, book, mode, last, book.pending, book.low_balance, now)
+    newsdesk.save_found(records, cfg["name"], findings, now)
+    behind = {row["id"]: newsdesk.mark(records, cfg, findings, row, mode) for row in current}
+    for row in missed_rows:  # never checked
+        row["news_result"], row["news_reason"] = newsdesk.decide(cfg, row["side"], mode, False, [])
     if not real:  # in the real book only the client's answer makes a row "filled"
         for fl in fills:
             # A buy is tried only at the first open after its signal; a sell waits until it can be done.
@@ -299,18 +350,31 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     # An id may be taken. Waiting: the row stays as it is. Expired: the order is new, so it gets -2, -3 and so on.
     # Answered by the client: it is not issued again.
     new, keep, answered = [], [], set()
+    blocked = {}  # symbol -> reason, from the result each row ends up with
     for row in current:
         found = records.latest_issue(row["id"])
         if found is None:
             new.append(row)
         elif found[1] == "expired":
             new.append(dict(row, id=f"{row['id']}-{found[2] + 1}"))
-        elif found[1] == "waiting":
+            behind[new[-1]["id"]] = behind[row["id"]]
+        elif found[1] == "waiting":  # the row is kept; only a stricter news result reaches it
             keep.append(found[0])
+            row = newsdesk.stricter(records, box, records.signal(found[0]), row, behind[row["id"]])
         else:
             answered.add((row["symbol"], row["side"]))
+            row = records.signal(found[0])
+        if row["side"] == "BUY" and row["news_result"] == "block":
+            blocked[row["symbol"]] = row["news_reason"]
+    book.pending = [o for o in book.pending if not (o["side"] == "BUY" and o["sym"] in blocked)]
     records.close_signals(cfg["name"], book_name, last, keep=keep)
-    count = sum(records.add_signal(row) and not row["low_balance"] for row in new)
+    count = 0
+    for row in new:
+        if records.add_signal(row):
+            count += not row["low_balance"] and row["news_result"] != "block"
+            records.put_decision(row["id"], row["news_result"], row["news_reason"], behind[row["id"]])
+    if not stopped:
+        newsdesk.save_suggestions(records, cfg["name"], findings, new, book.positions)
     for row in missed_rows:
         records.add_signal(row)
     saved = book.state()
@@ -318,8 +382,11 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     if real:
         saved["funded"] = state["funded"]
     records.put_state(cfg["name"], saved, book_name)
+    if twin and not twin.stuck:
+        records.put_state(cfg["name"], dict(twin.book.state(), seen_resume=twin.marker), "nonews")
     lines.insert(1, f"Prices of {last} · data check {have[last]}/{len(universe)}")
     lines += notes
+    lines += ["News: no calls, Stop is on"] if stopped and findings.claude else findings.lines()
     if many:
         lines.append(f"Caught up {len(good)} dates: {', '.join(good)}")
     lines += [f"Data check FAILED for {d}: only {have[d]}/{len(universe)} shares have data. Date skipped." for d in bad]
@@ -346,15 +413,20 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     lines += [order_line(o, cfg["currency"]) for o in listed] or ["  none"]
     if answered:
         lines.append("Already answered, not listed again: " + ", ".join(sorted(f"{side} {sym}" for sym, side in answered)))
-    if book.low_balance:
+    short = [x for x in book.low_balance if x["sym"] not in blocked]
+    if short:
         lines += ["", "Suggested, low balance:"]
         lines += [f"  {x['sym']}: {x['why']} · one share {cfg['currency']} {x['cost']:,.2f}, "
-                  f"available {cfg['currency']} {money_down(x['available'])}" for x in book.low_balance]
+                  f"available {cfg['currency']} {money_down(x['available'])}" for x in short]
+    if blocked:
+        lines += ["", "Blocked by news, not ordered:"] + [f"  BUY {sym}: {why}" for sym, why in blocked.items()]
     lines += ["", "Open positions:"]
     lines += [f"  {k}: {p['qty']} @ {p['px']:.2f} (now {book.last_close.get(k, p['px']):.2f})" for k, p in book.positions.items()] or ["  none"]
     eq = book.equity_prev
     start_value = state["funded"] if real else cfg["start_cash"]
     lines += ["", f"Value {cfg['currency']} {eq:,.0f} · cash {book.cash:,.0f} · change {(eq / start_value - 1) * 100:+.2f}%"]
+    if without:
+        lines.append(f"Without news: {cfg['currency']} {without[last]:,.0f}")
     lines.append("Kill switch: STOPPED" if book.halted else f"Kill switch at {book.peak * (1 - cfg['kill_drawdown']):,.0f}")
     text = "\n".join(lines)
     box.report(text)

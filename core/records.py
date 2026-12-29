@@ -18,6 +18,11 @@ SIGNAL_COLUMNS = ("id", "market", "currency", "mode", "signal_date", "trade_date
                   "reason", "news_reason", "news_checked")
 SIGNAL_NUMBERS = ("suggested_qty", "last_close", "available", "one_share_cost")
 UNDO_WINDOW = timedelta(seconds=30)  # after a stop the client may undo it without the password
+NEWS_EVENTS = ("trading_halt", "z_category", "regulator_action", "audit_problem", "default_or_fraud", "earnings",
+               "dividend", "ownership_change", "price_sensitive", "policy_or_economy", "market_move", "other")
+SEVERE_EVENTS = NEWS_EVENTS[:5]  # bad news of these blocks a buy
+NEWS_DIRECTIONS = ("good", "bad", "neutral")
+STANCES = ("caution", "neutral", "favourable")
 UNFINISHED = ("sending", "open", "partially_filled", "unknown")  # broker orders that may still change
 
 
@@ -209,7 +214,8 @@ class Records:
     def fill_signal(self, market, fill):
         """Paper only: the book filled this order, so its waiting row says so."""
         self.db.execute("UPDATE signals SET state = 'filled', filled_qty = %s, filled_price = %s "
-                        "WHERE market=%s AND mode = 'paper' AND symbol=%s AND side=%s AND signal_date < %s AND state = 'waiting'",
+                        "WHERE market=%s AND mode = 'paper' AND symbol=%s AND side=%s AND signal_date < %s AND state = 'waiting' "
+                        "AND news_result <> 'block'",
                         (numeric(fill["qty"]), numeric(fill["price"]), market, fill["symbol"], fill["side"], fill["date"]))
 
     def close_signals(self, market, book, before, keep=()):
@@ -223,14 +229,14 @@ class Records:
         self.db.execute("UPDATE signals SET state = 'expired' WHERE market=%s AND mode = ANY(%s) AND state = 'waiting'",
                         (market, BOOK_MODES[book]))
 
-    def put_equity(self, market, book, mode, date, value, cash, start_value):
-        # News changes nothing yet, so both curves hold the same value.
-        value = numeric(value)
+    def put_equity(self, market, book, mode, date, value, cash, start_value, without=None):
+        """without is the value of the paper book without news. The real book has none, so both values are the same."""
+        value, without = numeric(value), numeric(value if without is None else without)
         self.db.execute("INSERT INTO equity (market, book, mode, date, with_news, without_news, cash, start_value) "
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (market, book, date) DO UPDATE SET "
                         "mode = excluded.mode, with_news = excluded.with_news, without_news = excluded.without_news, "
                         "cash = excluded.cash, start_value = excluded.start_value",
-                        (market, book, mode, date, value, value, numeric(cash), numeric(start_value)))
+                        (market, book, mode, date, value, without, numeric(cash), numeric(start_value)))
 
     def equity(self, market, book):
         with self.db.cursor(row_factory=dict_row) as cur:
@@ -355,7 +361,7 @@ class Records:
     def unanswered(self, market, today):
         """[(id, trade_date)] of waiting orders that need an answer, newest trade_date first."""
         rows = self.db.execute("SELECT id, trade_date FROM signals WHERE market=%s AND state = 'waiting' AND needs_confirm "
-                               'AND NOT low_balance AND trade_date <= %s ORDER BY trade_date DESC, id COLLATE "C"',
+                               'AND NOT low_balance AND news_result <> \'block\' AND trade_date <= %s ORDER BY trade_date DESC, id COLLATE "C"',
                                (market, today))
         return [(i, d.isoformat()) for i, d in rows]
 
@@ -387,6 +393,49 @@ class Records:
                         (market,))
             row = cur.fetchone()
         return plain(row) if row else None
+
+    # ---- news (core/news.py)
+
+    def lock_book(self, market):
+        """Inside a transaction: whoever changes the books of a market waits for the one before."""
+        self.db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"tradebot-book:{market}",))
+
+    def save_news(self, market, symbol, item, now):
+        """One row per market, share and link. Reading a link again never makes the saved item milder: the event and
+        direction change only to a more severe pair, and the date only to a newer one. Returns the row's id."""
+        severity = ("CASE WHEN {0}.direction <> 'bad' THEN 0 WHEN {0}.event = ANY(%(severe)s::text[]) THEN 2 ELSE 1 END")
+        worse = f"{severity.format('excluded')} > {severity.format('news')}"
+        keep = ", ".join(f"{c} = CASE WHEN {worse} THEN excluded.{c} ELSE news.{c} END"
+                         for c in ("headline", "event", "direction"))
+        return self.db.execute(
+            "INSERT INTO news (market, symbol, headline, event, direction, url, published, checked_at) VALUES "
+            "(%(market)s, %(symbol)s, %(headline)s, %(event)s, %(direction)s, %(url)s, %(published)s, %(now)s) "
+            f"ON CONFLICT (market, symbol, url) DO UPDATE SET {keep}, "
+            "published = GREATEST(news.published, excluded.published), checked_at = excluded.checked_at RETURNING id",
+            dict(item, market=market, symbol=symbol, now=now, severe=list(SEVERE_EVENTS))).fetchone()[0]
+
+    def recent_news(self, market, symbol, since):
+        """symbol None is the news of the whole market."""
+        return self._rows("SELECT id, headline, event, direction, url, published FROM news WHERE market=%s "
+                          "AND symbol IS NOT DISTINCT FROM %s AND published >= %s ORDER BY id", (market, symbol, since))
+
+    def add_suggestion(self, market, symbol, signal_id, stance, text, urls):
+        self.db.execute("INSERT INTO suggestions (market, symbol, signal_id, stance, text, urls) VALUES (%s,%s,%s,%s,%s,%s)",
+                        (market, symbol, signal_id, stance, text, list(urls)))
+
+    def put_decision(self, signal_id, result, reason, news_ids):
+        self.db.execute("INSERT INTO decisions (signal_id, result, reason, news_ids) VALUES (%s,%s,%s,%s) "
+                        "ON CONFLICT (signal_id) DO UPDATE SET result = excluded.result, reason = excluded.reason, "
+                        "news_ids = excluded.news_ids, created = now()", (signal_id, result, reason or "", list(news_ids)))
+
+    def set_news(self, signal_id, result, reason, checked):
+        self.db.execute("UPDATE signals SET news_result=%s, news_reason=%s, news_checked=%s WHERE id=%s",
+                        (result, reason, checked, signal_id))
+
+    def open_buys(self, market, modes, from_date):
+        """Buys that are waiting or placed and whose trade date is not over."""
+        return self._rows("SELECT * FROM signals WHERE market=%s AND mode = ANY(%s) AND side = 'BUY' AND trade_date >= %s "
+                          "AND state IN ('waiting', 'placed') ORDER BY id COLLATE \"C\"", (market, modes, from_date))
 
     # ---- orders that the bot sends to a broker itself (core/executor.py)
 
