@@ -14,7 +14,7 @@ from . import auth, errors, store as store_module
 from .config import ConfigError, Settings, load_settings
 from .fake_store import FakeStore
 from .models import (CapitalLimitRequest, CapitalLimitResponse, ConfirmRequest, DeviceRequest, DeviceResponse,
-                     Health, Home, LoginRequest, LoginResponse, MarketName, NewsList, OrderDetail, OrderList,
+                     Health, Home, LoginRequest, LoginResponse, LogoutResponse, MarketName, NewsList, OrderDetail, OrderList,
                      OrderState, PositionList, ResumeRequest, ResumeResponse, Results, Safety, SkipRequest,
                      StopRequest, StopResponse)
 from .store import Store
@@ -29,14 +29,17 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
     # No /docs, /redoc or /openapi.json: nothing about the server's shape is shown to strangers.
     app = FastAPI(title="TradeBot-23 API", docs_url=None, redoc_url=None, openapi_url=None)
     limiter = auth.LoginLimiter()
+    revoked = auth.RevokedTokens()
     errors.install(app)
 
-    def require_login(authorization: Optional[str] = Header(default=None)) -> None:
+    def require_login(authorization: Optional[str] = Header(default=None)) -> dict:
         parts = (authorization or "").split(" ")
         if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
             raise errors.unauthorized()
-        if not auth.token_ok(settings, parts[1], clock()):
+        claims = auth.token_claims(settings, parts[1], clock(), revoked)
+        if claims is None:
             raise errors.unauthorized()
+        return claims
 
     @app.get("/health", response_model=Health)
     def health():
@@ -80,6 +83,12 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
         return {"token": token, "expires_at": auth.iso(expires)}
 
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_login)])
+
+    @v1.post("/logout", response_model=LogoutResponse)
+    def logout(claims: dict = Depends(require_login)):
+        # Only this token's id is cancelled; a token from another phone has its own id and keeps working.
+        revoked.revoke(str(claims["jti"]), datetime.fromtimestamp(claims["exp"], auth.DHAKA), clock())
+        return {"logged_out": True}
 
     @v1.get("/home", response_model=Home)
     def home():
