@@ -8,6 +8,7 @@ import random
 import re
 import shutil
 import tempfile
+import threading
 import unittest
 import zlib
 from datetime import date, datetime, timedelta, timezone
@@ -20,7 +21,8 @@ import test_core as tc
 import test_signals as ts
 import testdb
 from core import backtest, broker, config, daily, gate, holdings, news, notify, quantity, records, signals, watchdog
-from core.book import Book, price_text
+from core import strategy as strat
+from core.book import Book, buy_qty, price_text
 from plugins import crypto
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -202,6 +204,20 @@ class TestQuantity(unittest.TestCase):
     def test_text_never_uses_an_exponent(self):
         self.assertEqual([quantity.text(q) for q in (0.000001, 1234.567891, 7)], ["0.000001", "1234.567891", "7"])
 
+    def test_numpy_numbers_in_every_function(self):
+        # Prices come from pandas, so the cash of a book is a numpy number after a sale.
+        for number in (np.float64, np.float32):
+            self.assertEqual(quantity.add(number(0.5), 0.25), 0.75)
+            self.assertEqual(quantity.add(0.25, number(0.5)), 0.75)
+            self.assertEqual(quantity.sub(number(0.75), number(0.5)), 0.25)
+            self.assertEqual(quantity.down(number(2.5), 6), 2.5)
+            self.assertEqual(quantity.text(number(0.000001))[:8], "0.000001" if number is np.float64 else "0.000000")
+        self.assertEqual(quantity.down(np.float64(0.1234569), 6), 0.123456)
+        for found in (quantity.add(np.int64(2), np.int64(3)), quantity.sub(np.int64(8), 3), quantity.down(np.int64(5), 6)):
+            self.assertEqual((found, type(found)), (5, int))
+        self.assertEqual(quantity.text(np.int64(7)), "7")
+        self.assertNotIn("e", quantity.text(np.float32(0.000001)))
+
     def test_cheap_coins_show_their_price(self):
         cfg = {"qty_decimals": 6}
         self.assertEqual([price_text(cfg, p) for p in (0.1234, 0.00001234, 0.1, 61234.5)],
@@ -257,6 +273,28 @@ class TestSimulatedFill(Coins):
         self.step(book, "2026-12-14", 100.0, script)
         fills, _, _ = self.step(book, "2026-12-15", 100.0, script)
         self.assertEqual((fills, book.positions, book.cash), ([], {}, 9.0))
+
+
+class TestLargeQuantities(unittest.TestCase):
+    """A cheap coin and a large book give quantities so large that 0.000001 no longer changes the float."""
+
+    def test_from_a_millionth_to_a_million_million(self):
+        cfg = {"fee": FEE, "qty_decimals": 6, "min_order": 0}
+        rng = random.Random(2)
+        cases = []
+        for power in range(-6, 13):
+            for _ in range(300):
+                wanted = 10.0 ** power * rng.uniform(1, 9.99 if power < 12 else 1)
+                price = 10.0 ** rng.uniform(-7, 3)
+                cases.append((wanted * price * (1 + FEE), price, wanted))
+        found = []
+        work = threading.Thread(target=lambda: found.extend(buy_qty(cfg, b, p) for b, p, _ in cases), daemon=True)
+        work.start()
+        work.join(30)
+        self.assertFalse(work.is_alive(), f"buy_qty did not end, at case {len(found)}: {cases[len(found):][:1]}")
+        for (budget, price, wanted), qty in zip(cases, found):
+            self.assertLessEqual(qty * price * (1 + FEE), budget, (budget, price))
+            self.assertGreaterEqual(qty, wanted * (1 - 1e-12) - 2e-6, (budget, price))
 
 
 class TestLowBalance(Coins):
@@ -428,6 +466,26 @@ class TestDaily(tc.DBBase):
         summary, _ = quiet(backtest.run, self.cfg, self.plugin, self.script, self.h, self.rec)
         self.assertEqual(len(summary["universe"]), 10)
         self.assertTrue(set(summary["universe"]) <= set(self.plugin.symbols()))
+
+    def test_a_full_backtest_with_buys_and_sales(self):
+        st = strat.load("sma_20_50")
+        summary, _ = quiet(backtest.run, self.cfg, self.plugin, st, self.h, self.rec)
+        self.assertGreater(summary["whole"]["trades"], 10)
+
+    def test_a_sale_and_a_buy_fill_in_the_same_step(self):
+        # No cash before the sale, and a slot (10% of 100,000) above the sale money: the buy is paid with all of it,
+        # and that money comes from a pandas price.
+        self.rec.put_state("binance", {
+            "cash": 0.0, "equity": 100000.0, "peak": 100000.0, "k": 3, "last_date": "2026-12-13",
+            "positions": {"BTCUSDT": {"qty": 5.0, "px": 100.0, "d": "2026-12-01", "k": 0}},
+            "pending": [{"sym": "BTCUSDT", "side": "SELL", "why": "r"}, {"sym": "ETHUSDT", "side": "BUY", "why": "r"}],
+            "last_close": {"BTCUSDT": 100.0}})
+        self.script.buy = False
+        report = self.run_day("2026-12-15")
+        self.assertIn("Sold BTCUSDT: 5.0 @ ", report)
+        self.assertIn("Bought ETHUSDT: ", report)
+        self.assertEqual(list(self.rec.get_state("binance")["positions"]), ["ETHUSDT"])
+        self.assertGreaterEqual(self.rec.get_state("binance")["cash"], 0)
 
     def test_alert_is_not_possible(self):
         self.rec.set_capital_limit("binance", 5000)
