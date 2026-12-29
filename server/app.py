@@ -10,11 +10,13 @@ from typing import Callable, Mapping, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 
-from . import auth, errors
+from . import auth, errors, store as store_module
 from .config import ConfigError, Settings, load_settings
 from .fake_store import FakeStore
-from .models import (Health, Home, LoginRequest, LoginResponse, MarketName, OrderDetail, OrderList,
-                     OrderState)
+from .models import (CapitalLimitRequest, CapitalLimitResponse, ConfirmRequest, DeviceRequest, DeviceResponse,
+                     Health, Home, LoginRequest, LoginResponse, MarketName, NewsList, OrderDetail, OrderList,
+                     OrderState, PositionList, ResumeRequest, ResumeResponse, Results, Safety, SkipRequest,
+                     StopRequest, StopResponse)
 from .store import Store
 
 log = logging.getLogger("tradebot.server")
@@ -40,20 +42,41 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
     def health():
         return {"ok": True, "time": auth.iso(clock())}
 
-    @app.post("/v1/login", response_model=LoginResponse)
-    def login(body: LoginRequest, request: Request):
+    def check_password(request: Request, username: str, password: str) -> None:
+        """One place for every password check (login, resume, capital limit), so they share one lock.
+
+        Failures are counted per client address. Behind the proxy (task P7) uvicorn puts the real address here.
+        The place is taken BEFORE the slow check, so parallel requests cannot pass the limit.
+        """
         t = clock()
-        # Failures are counted per client address. Behind the proxy (task P7) uvicorn puts the real address here.
         address = request.client.host if request.client else "unknown"
-        ticket = limiter.reserve(address, t)  # take the place BEFORE the slow check, so parallel requests cannot pass
+        ticket = limiter.reserve(address, t)
         if ticket is None:
-            log.warning("login refused: too many failed attempts")
+            log.warning("password check refused: too many failed attempts")
             raise errors.ApiError(429, "too_many_attempts", "Too many failed logins. Try again later")
-        if not auth.credentials_ok(settings, body.username, body.password):
-            log.warning("login failed")  # the place stays used
+        if not auth.credentials_ok(settings, username, password):
+            log.warning("password check failed")  # the place stays used
             raise errors.unauthorized()
         limiter.release(address, ticket)  # success gives the place back
-        token, expires = auth.issue_token(settings, t)
+
+    def answer(result):
+        """The store returns None for something that does not exist."""
+        if result is None:
+            raise errors.not_found("Order or market")
+        return result
+
+    def guarded(call, *args):
+        try:
+            return call(*args)
+        except store_module.NotAllowed as e:
+            raise errors.ApiError(409, "not_allowed", str(e)) from None
+        except store_module.Invalid as e:
+            raise errors.ApiError(422, "invalid", f"A field is missing or wrong: {e}") from None
+
+    @app.post("/v1/login", response_model=LoginResponse)
+    def login(body: LoginRequest, request: Request):
+        check_password(request, body.username, body.password)
+        token, expires = auth.issue_token(settings, clock())
         return {"token": token, "expires_at": auth.iso(expires)}
 
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_login)])
@@ -81,6 +104,59 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
         if found is None:
             raise errors.not_found("Order")
         return found
+
+    @v1.post("/orders/{order_id}/confirm", response_model=OrderDetail)
+    def confirm(order_id: str, body: ConfirmRequest):
+        return answer(guarded(store.confirm, order_id, body.state, body.qty, body.price))
+
+    @v1.post("/orders/{order_id}/skip", response_model=OrderDetail)
+    def skip(order_id: str, body: Optional[SkipRequest] = None):
+        return answer(guarded(store.skip, order_id, body.reason if body else None))
+
+    @v1.post("/stop", response_model=StopResponse)
+    def stop(body: StopRequest):
+        log.info("stop: %s", body.market)  # the market name only
+        return answer(guarded(store.stop, body.market))
+
+    @v1.post("/resume", response_model=ResumeResponse)
+    def resume(body: ResumeRequest, request: Request):
+        try:
+            result = guarded(store.resume, body.market, False)  # inside the undo window no password is needed
+        except store_module.PasswordNeeded:
+            if body.password is None:
+                raise errors.ApiError(422, "invalid", "A field is missing or wrong: password") from None
+            check_password(request, settings.username, body.password)
+            result = guarded(store.resume, body.market, True)
+        log.info("resume: %s", body.market)
+        return answer(result)
+
+    @v1.get("/safety", response_model=Safety)
+    def safety(market: MarketName):
+        return answer(store.safety(market))
+
+    @v1.post("/capital-limit", response_model=CapitalLimitResponse)
+    def capital_limit(body: CapitalLimitRequest, request: Request):
+        if store.safety(body.market) is None:
+            raise errors.not_found("Market")
+        check_password(request, settings.username, body.password)
+        log.info("capital limit changed: %s", body.market)  # never the amount or the password
+        return answer(store.set_capital_limit(body.market, body.max_capital))
+
+    @v1.get("/positions", response_model=PositionList)
+    def positions(market: Optional[MarketName] = None):
+        return {"positions": store.positions(market)}
+
+    @v1.get("/news", response_model=NewsList)
+    def news(market: Optional[MarketName] = None, symbol: Optional[str] = Query(default=None, max_length=32)):
+        return {"news": store.news(market, symbol)}
+
+    @v1.get("/results", response_model=Results)
+    def results(market: MarketName):
+        return answer(store.results(market))
+
+    @v1.post("/devices", response_model=DeviceResponse)
+    def devices(body: DeviceRequest):
+        return {"registered": store.register_device(body.installation_id, body.platform)}  # the id is never logged
 
     app.include_router(v1)
     return app
