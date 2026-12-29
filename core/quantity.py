@@ -2,10 +2,12 @@
 
 A quantity is only ever rounded down. Sums go through Decimal, so 0.1 + 0.2 is 0.3 and selling all leaves exactly 0."""
 from decimal import ROUND_DOWN, Decimal
+from numbers import Integral
 
 
 def _exact(x):
-    return Decimal(repr(x))
+    """x as a Decimal. Prices come from pandas, so x may be a numpy number: its repr() is not a number."""
+    return Decimal(int(x)) if isinstance(x, Integral) else Decimal(repr(float(x)))
 
 
 def _number(d):
@@ -30,4 +32,4 @@ def down(x, decimals):
 
 def text(q):
     """A quantity as written for a person: never with an exponent, never rounded."""
-    return format(_exact(q), "f") if isinstance(q, float) else str(q)
+    return str(q) if isinstance(q, Integral) else format(_exact(q), "f")

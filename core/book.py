@@ -96,8 +96,10 @@ def buy_qty(cfg, budget, price):
     if not places:
         return math.floor(budget / (price * (1 + fee)))
     qty = quantity.down(max(0.0, budget) / (price * (1 + fee)), places)
+    step = quantity.down(10 ** -places, places)
     while qty > 0 and qty * price * (1 + fee) > budget:  # the division may be above the true value by a hair
-        qty = quantity.sub(qty, quantity.down(10 ** -places, places))
+        # One step less. A very large float does not change by a step, so go at least to the float below it.
+        qty = quantity.down(min(quantity.sub(qty, step), math.nextafter(qty, 0)), places)
     return qty if qty * price >= cfg["min_order"] else 0
 
 

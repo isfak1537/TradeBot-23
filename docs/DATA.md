@@ -105,7 +105,8 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   it should.
 - A day is a UTC day, and coins trade every day. A candle counts only when its close time is past. A paper day counts
   when the newest price date is yesterday in UTC.
-- A quantity has up to 6 decimals (`qty_decimals`) and is only ever rounded down. A buy under 10 USD (`min_order`) is not
+- A quantity has up to 6 decimals (`qty_decimals`) and is only ever rounded down. Above about a thousand million a
+  float cannot hold all six. A buy under 10 USD (`min_order`) is not
   made.
 - **A small error in favour of the fake result:** the daily run comes some minutes after the UTC day has started, but the
   simulated fill uses the opening price of that day. Nobody could have placed an order at that price any more.
