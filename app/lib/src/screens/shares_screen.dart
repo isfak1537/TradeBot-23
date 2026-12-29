@@ -80,7 +80,7 @@ class _Row extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(p.symbol, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                Text(Words.boughtAt(p.qty, moneyExact(p.currency, p.avgPrice)), style: const TextStyle(fontSize: 15, color: Palette.muted)),
+                Text(Words.boughtAt('${qtyText(p.qty)}${p.isCoin ? ' ${Words.coinsUnit}' : Words.countUnit}', unitPrice(p.currency, p.avgPrice, coin: p.isCoin)), style: const TextStyle(fontSize: 15, color: Palette.muted)),
                 if (p.sellSignal) Text(Words.sellFromTomorrow, key: Key('sell-signal-${p.symbol}'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Palette.danger)),
               ]),
             ),

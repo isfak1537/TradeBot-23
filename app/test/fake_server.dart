@@ -19,7 +19,7 @@ Map<String, dynamic> order(
   String symbol = 'DEMOA',
   String side = 'BUY',
   String state = 'waiting',
-  int qty = 30,
+  num qty = 30,
   double close = 330.0,
   bool low = false,
   double? available = 10000.0,
@@ -36,7 +36,7 @@ Map<String, dynamic> order(
     {
       'id': id,
       'market': market,
-      'currency': market == 'us' ? 'USD' : 'BDT',
+      'currency': market == 'us' || market == 'binance' ? 'USD' : 'BDT',
       'trade_date': '2026-12-29',
       'symbol': symbol,
       'side': side,

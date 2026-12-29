@@ -62,10 +62,10 @@ class _DoneScreenState extends State<DoneScreen> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(s.symbol, style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w700)),
-                  if (s.filledPrice != null) Text(Words.savedLine(s.filledQty, price(s.filledPrice!)), style: const TextStyle(fontSize: 17, color: Palette.muted)),
+                  if (s.filledPrice != null) Text(Words.savedLine('${qtyText(s.filledQty)}${s.isCoin ? ' ${Words.coinsUnit}' : Words.countUnit}', s.isCoin ? coinPrice(s.filledPrice!) : price(s.filledPrice!)), style: const TextStyle(fontSize: 17, color: Palette.muted)),
                 ]),
               ),
-              if (s.filledPrice != null) Text(money(s.currency, s.filledQty * s.filledPrice!), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+              if (s.filledPrice != null) Text(s.isCoin ? moneyExact(s.currency, s.filledQty * s.filledPrice!) : money(s.currency, s.filledQty * s.filledPrice!), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
             ]),
           ),
           if (_problem != null) Padding(padding: const EdgeInsets.only(top: 20), child: ProblemBox(problem: _problem!)),

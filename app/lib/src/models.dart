@@ -167,6 +167,13 @@ class Order {
   final ClaudeSuggestion? suggestion;
 
   bool get isBuy => side == 'BUY';
+
+  /// Crypto: a fraction of a coin, and `one_share_cost` is the smallest order, not the price of one coin.
+  bool get isCoin => market == 'binance';
+
+  /// About what the order costs (buy) or brings (sell). Shares include the fee the server reported for one share;
+  /// for a coin the server gives no fee, so it is quantity times price.
+  double get guide => suggestedQty * (isBuy && !isCoin ? (oneShareCost ?? lastClose) : lastClose).toDouble();
   bool get blocked => newsResult == 'block';
 
   /// A buy whose news was not checked must say so. A sell is never held back by news, so it says nothing.
@@ -188,6 +195,8 @@ class Position {
     required this.profit,
     required this.sellSignal,
   });
+
+  bool get isCoin => market == 'binance';
 
   factory Position.fromJson(Map<String, dynamic> j) => Position(
         market: j['market'] as String,
