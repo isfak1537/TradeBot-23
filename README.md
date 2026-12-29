@@ -95,10 +95,10 @@ Mac or Linux (same idea):
 
 It listens on `127.0.0.1:8000` only. Check it: open `http://127.0.0.1:8000/health`. Login is `POST /v1/login`.
 The server logs no password, token or request body. The values you set last only for that terminal window.
-Five failed logins in 15 minutes lock that client address (others are not affected). Behind a proxy (task P7) the
-proxy must pass the real address, or every client looks like one address.
+Five failed logins in 15 minutes lock that client address (IPv6: its /64; others are not affected). For a real
+server, with HTTPS in front, follow [docs/DEPLOY.md](docs/DEPLOY.md).
 
-Tests for the server: `.venv\\Scripts\\python -m unittest tests.test_server` (Windows) or `.venv/bin/python -m unittest tests.test_server` (Mac, Linux).
+Tests for the server: `.venv\Scripts\python -m unittest tests.test_server` (Windows) or `.venv/bin/python -m unittest tests.test_server` (Mac, Linux).
 
 ## App (for the client's phone)
 
