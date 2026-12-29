@@ -2,14 +2,21 @@
 import json
 import os
 import re
+from datetime import date, datetime
 from decimal import Decimal
 
 import psycopg
 from psycopg import sql
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 SCHEMA = "tradebot"
 MIGRATIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations")
+BOOK_MODES = {"paper": ["paper"], "real": ["alert", "live"]}  # alert and live share the real book
+SIGNAL_COLUMNS = ("id", "market", "currency", "mode", "signal_date", "trade_date", "symbol", "side", "suggested_qty",
+                  "last_close", "low_balance", "available", "one_share_cost", "state", "news_result", "needs_confirm",
+                  "reason", "news_reason", "news_checked")
+SIGNAL_NUMBERS = ("suggested_qty", "last_close", "available", "one_share_cost")
 
 
 def connect(url, name):
@@ -81,6 +88,16 @@ def migrate(url=None, schema=SCHEMA, directory=MIGRATIONS):
 def numeric(x):
     """The exact shortest form of a float, so reading it back gives the same float."""
     return Decimal(repr(float(x)))
+
+
+def plain(row):
+    """A row as Python values: dates as text, numeric as int when whole and float otherwise."""
+    for k, v in row.items():
+        if isinstance(v, Decimal):
+            row[k] = int(v) if v == v.to_integral_value() else float(v)
+        elif isinstance(v, date) and not isinstance(v, datetime):
+            row[k] = v.isoformat()
+    return row
 
 
 class Records:
@@ -157,9 +174,11 @@ class Records:
         mark = "" if mode == "paper" else "real:"
         key = f"{market}:{mark}{fill['date']}:{fill['symbol']}:{fill['side']}"
         # ON CONFLICT, not an error: an error would spoil the whole transaction of the run.
-        done = self.db.execute("INSERT INTO orders (key, market, date, symbol, side, qty, price, mode, reason) "
-                               "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key) DO NOTHING",
-                               (key, market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]), numeric(fill["price"]), mode, fill["reason"]))
+        ret = None if fill.get("ret") is None else numeric(fill["ret"])
+        done = self.db.execute("INSERT INTO orders (key, market, date, symbol, side, qty, price, mode, reason, ret) "
+                               "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key) DO NOTHING",
+                               (key, market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]), numeric(fill["price"]),
+                                mode, fill["reason"], ret))
         return done.rowcount == 1
 
     def orders(self, market):
@@ -167,3 +186,62 @@ class Records:
         rows = self.db.execute("SELECT date, symbol, side, qty, price, mode, reason FROM orders WHERE market=%s "
                                'ORDER BY date, symbol COLLATE "C", side, mode', (market,))
         return [(r[0].isoformat(), r[1], r[2], r[3], float(r[4]), r[5], r[6]) for r in rows]
+
+    def add_signal(self, row):
+        """Writing the same signal twice does nothing."""
+        values = [numeric(row[c]) if c in SIGNAL_NUMBERS and row[c] is not None else row[c] for c in SIGNAL_COLUMNS]
+        query = sql.SQL("INSERT INTO signals ({}) VALUES ({}) ON CONFLICT (id) DO NOTHING").format(
+            sql.SQL(", ").join(map(sql.Identifier, SIGNAL_COLUMNS)),
+            sql.SQL(", ").join(sql.Placeholder() * len(SIGNAL_COLUMNS)))
+        return self.db.execute(query, values).rowcount == 1
+
+    def signals(self, market):
+        columns = sql.SQL(", ").join(map(sql.Identifier, SIGNAL_COLUMNS + ("filled_qty", "filled_price")))
+        with self.db.cursor(row_factory=dict_row) as cur:
+            cur.execute(sql.SQL('SELECT {} FROM signals WHERE market=%s ORDER BY id COLLATE "C"').format(columns), (market,))
+            return [plain(r) for r in cur]
+
+    # Every change below names state = 'waiting' in the update itself. PostgreSQL checks it again after waiting for
+    # another writer, so an answer that the client sends at the same moment is never overwritten.
+
+    def fill_signal(self, market, fill):
+        """Paper only: the book filled this order, so its waiting row says so."""
+        self.db.execute("UPDATE signals SET state = 'filled', filled_qty = %s, filled_price = %s "
+                        "WHERE market=%s AND mode = 'paper' AND symbol=%s AND side=%s AND signal_date < %s AND state = 'waiting'",
+                        (numeric(fill["qty"]), numeric(fill["price"]), market, fill["symbol"], fill["side"], fill["date"]))
+
+    def close_signals(self, market, book, before, keep=()):
+        """Expire the waiting rows of a book that are older than `before`, except the ids in `keep`."""
+        self.db.execute("UPDATE signals SET state = 'expired' WHERE market=%s AND mode = ANY(%s) AND signal_date < %s "
+                        "AND NOT id = ANY(%s::text[]) AND state = 'waiting'",
+                        (market, BOOK_MODES[book], before, list(keep)))
+
+    def expire_signals(self, market, book):
+        """Expire every waiting row of a book that this run does not use."""
+        self.db.execute("UPDATE signals SET state = 'expired' WHERE market=%s AND mode = ANY(%s) AND state = 'waiting'",
+                        (market, BOOK_MODES[book]))
+
+    def put_equity(self, market, book, mode, date, value, cash, start_value):
+        # News changes nothing yet, so both curves hold the same value.
+        value = numeric(value)
+        self.db.execute("INSERT INTO equity (market, book, mode, date, with_news, without_news, cash, start_value) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (market, book, date) DO UPDATE SET "
+                        "mode = excluded.mode, with_news = excluded.with_news, without_news = excluded.without_news, "
+                        "cash = excluded.cash, start_value = excluded.start_value",
+                        (market, book, mode, date, value, value, numeric(cash), numeric(start_value)))
+
+    def equity(self, market, book):
+        with self.db.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT date, mode, with_news, without_news, cash, start_value FROM equity "
+                        "WHERE market=%s AND book=%s ORDER BY date", (market, book))
+            return [plain(r) for r in cur]
+
+    def set_capital_limit(self, market, amount, set_by="lead"):
+        self.db.execute("INSERT INTO capital_limits (market, max_capital, set_by) VALUES (%s,%s,%s)",
+                        (market, numeric(amount), set_by))
+
+    def capital_limit(self, market):
+        """The newest limit of the market, or None when nobody has set one."""
+        row = self.db.execute("SELECT max_capital FROM capital_limits WHERE market=%s ORDER BY id DESC LIMIT 1",
+                              (market,)).fetchone()
+        return float(row[0]) if row else None

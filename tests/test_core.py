@@ -116,7 +116,8 @@ class TestGate(DBBase):
 
     def test_live_allowed_only_when_everything_passes(self):
         self.cfg["mode"] = "live"
-        appr = {"client_approved": True, "max_capital": 5000, "paper_days_required": 3, "legal_ok": True}
+        appr = {"client_approved": True, "paper_days_required": 3, "legal_ok": True}
+        self.rec.set_capital_limit("dse", 5000)
         self.rec.save_report("dse", "sma_20_50", self.h, True, {})
         for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
             self.rec.add_paper_day("dse", self.h, d, 100000)
@@ -139,7 +140,8 @@ class TestGate(DBBase):
         self.rec.save_report("dse", "sma_20_50", self.h, passed, {})
         for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
             self.rec.add_paper_day("dse", self.h, d, 100000)
-        return {"client_approved": True, "max_capital": 5000, "paper_days_required": 3}
+        self.rec.set_capital_limit("dse", 5000)
+        return {"client_approved": True, "paper_days_required": 3}
 
     def mode_for(self, requested, appr, plugin=FakeBD):
         self.cfg["mode"] = requested
@@ -357,7 +359,8 @@ class TestCapitalLimitDaily(DBBase):
         self.rec.save_report("dse", "sma_20_50", self.h, True, {})
         for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
             self.rec.add_paper_day("dse", self.h, d, 100000)
-        return {"client_approved": True, "max_capital": limit, "paper_days_required": 3}
+        self.rec.set_capital_limit("dse", limit)
+        return {"client_approved": True, "paper_days_required": 3}
 
     def test_alert_shows_the_amount(self):
         text = self.run_day("alert", self.ready(5000), "2026-12-18")
@@ -372,11 +375,12 @@ class TestCapitalLimitDaily(DBBase):
         self.assertIn(", available BDT 10.00", text)
         self.assertEqual(self.rec.get_state("dse", "real")["pending"], [])
 
-    def test_paper_ignores_max_capital(self):
+    def test_paper_ignores_the_capital_limit(self):
         other = testdb.fresh("tradebot_other")
         self.addCleanup(other.close)
         plain = self.run_day("paper", {}, "2026-12-18")
-        limited = self.run_day("paper", {"max_capital": 100}, "2026-12-18", other)
+        other.set_capital_limit("dse", 100)
+        limited = self.run_day("paper", {}, "2026-12-18", other)
         self.assertEqual(plain, limited)
         self.assertEqual(self.rec.get_state("dse"), other.get_state("dse"))
         self.assertNotIn("low balance", plain)
@@ -420,7 +424,8 @@ class TestSeparateBooks(DBBase):
         self.script = Script()
 
     def appr(self, limit=1000, **more):
-        return dict({"client_approved": True, "max_capital": limit, "paper_days_required": 3, "legal_ok": True}, **more)
+        self.rec.set_capital_limit("dse", limit)
+        return dict({"client_approved": True, "paper_days_required": 3, "legal_ok": True}, **more)
 
     def run_day(self, mode, day, appr=None, plugin=FakeLive):
         """Returns (report, everything printed)."""
@@ -616,11 +621,12 @@ class TestMissedDays(DBBase):
         for d in ["2026-12-01", "2026-12-02", "2026-12-03"]:
             self.rec.add_paper_day("dse", "oldhash", d, 100000)
             self.rec.add_paper_day("dse", self.h, d, 100000)
+        self.rec.set_capital_limit("dse", 1000)
 
     def run_day(self, day, mode="paper", plugin=FakeLive, script=None, rec=None):
         """Returns (report, everything printed)."""
         self.cfg["mode"] = mode
-        appr = {"client_approved": True, "max_capital": 1000, "paper_days_required": 3, "legal_ok": True}
+        appr = {"client_approved": True, "paper_days_required": 3, "legal_ok": True}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             report = daily.run(self.cfg, appr, plugin(self.cfg), script or self.st, self.h, rec or self.rec, today=day)

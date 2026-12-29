@@ -103,23 +103,27 @@ New tables:
 
 | Table | Holds |
 | --- | --- |
-| `signals` | One row per order shown to the client, with every order field in `docs/API.md`, `signal_date` and `trade_date` |
+| `signals` | One row per order or low balance suggestion shown to the client, with every order field in `docs/API.md`, `signal_date` and `trade_date` |
 | `news` | One row per news item, with `checked_at`. `symbol` is null for the whole market |
 | `suggestions` | Claude's opinion per signal or held share, with its links |
 | `decisions` | Result, reason and news ids per signal |
 | `confirmations` | Every client answer, in order, never edited |
-| `flags` | `stopped` per market, who changed it and when |
+| `flags` | `stopped` per market, who changed it and when, the undo time, the signals the stop expired, the last resume |
 | `messages` | Outbox: kind, title, body, related signal, created, sent, tries |
-| `devices` | Firebase installation id, platform, last seen |
+| `devices` | Firebase installation id, platform, last seen, `removed_at` |
+| `revoked_tokens` | SHA-256 hash of a logged-out token, when it expires. Never the token |
 | `capital_limits` | Every limit the client set per market, with its time, never edited. The newest row counts |
 | `safety` | Per market: mode, requested mode, the six checks, limits, `stop_value`, `capital_used`, `checked_at` |
 | `runs` | Command, market, start, finish, ok, message |
-| `equity` | Value per market, mode, date, for `with_news` and `without_news` |
+| `equity` | Value per market, book (paper or real), date, with its mode, for `with_news` and `without_news`, cash and start value |
 
-- Signal id: `market-trade_date-SYMBOL-SIDE`. Writing the same signal twice does nothing.
+- Signal id: `market-trade_date-SYMBOL-SIDE`, with `paper` after the market for a paper signal. Writing the same signal twice does nothing.
 - A low balance suggestion is a `signals` row too, with `low_balance` true.
-- DSE and CSE trade Sunday to Thursday. `trade_date` is the next such day. Holidays are unknown, so `trade_date` is only a plan.
-- Write `docs/DATA.md`: each table, who writes it, who reads it. The server writes only `confirmations`, `flags`, `devices`, `capital_limits` and the signal state.
+- DSE and CSE trade Sunday to Thursday and open at 10:00 Dhaka time (`config/markets.json`). `trade_date` is the first such day after `signal_date` on which the client can still act. Holidays are unknown, so `trade_date` is only a plan.
+- The `orders` table gets `ret`, the return of a sale after fees.
+- Write `docs/DATA.md`: each table, who writes it, who reads it.
+- The server may only: change `state`, `filled_qty` and `filled_price` of a signal; add to `confirmations`, `capital_limits` and `revoked_tokens`; add and change `flags` and `devices`; change `sent` and `tries` of `messages`.
+- The bot may also add and change `flags`, and change `news_result`, `news_reason` and `news_checked` of a signal. It has no rights on `revoked_tokens`.
 - `core/gate.py` and the book now take the limit from `capital_limits`. The check itself stays the same: no limit above 0 means no `alert`. Remove `max_capital` from `config/approvals.example.json`. `run.py limit <market> <amount>` lets the lead set it before the app exists.
 
 Done when: the backtest gives the same result as before the move, and tests cover an empty database, migrations run twice, a repeated write, two connections writing at once, a crash in the middle of a run, and the server user's limits.

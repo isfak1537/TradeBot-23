@@ -145,6 +145,16 @@ The commands use `../.venv`, the environment one folder up. If yours is inside t
         MIGRATE_DATABASE_URL="postgresql://tradebot_owner@localhost:5432/tradebot" .venv/bin/python run.py migrate
         DATABASE_URL="postgresql://tradebot_bot@localhost:5432/tradebot" .venv/bin/python run.py status
 
+## Capital limit
+
+`alert` and `live` need a limit in the database. Until the app exists, the lead sets it on the machine that runs the
+bot, with `DATABASE_URL` set as in step 6:
+
+    python run.py limit dse 5000
+
+Use the Python of your environment, as above. Every limit is kept, and the newest one counts. A `max_capital` left in
+`config/approvals.json` is not read.
+
 ## Test database rule
 
 Tests erase data only in a database whose name starts with `tradebot` and ends with `_test`, written in

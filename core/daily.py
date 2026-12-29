@@ -1,9 +1,9 @@
 import json
 import math
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
-from core import alerts, gate
+from core import alerts, gate, signals
 from core.book import Book
 from core.config import path
 
@@ -40,9 +40,10 @@ def unwatched(records, market):
                       "The bot gives NO sell signal for them:"] + [f"  {s}: {p['qty']}" for s, p in held.items()])
 
 
-def catch_up(book, todo, frames, universe, strategy, real):
+def catch_up(book, todo, frames, universe, strategy, real, missed, valued):
     """Run the book over each date in order. In the real book an order the client never received does not fill:
-    signals from missed days are only listed, and kill switch sells wait until this report has shown them."""
+    signals from missed days are only listed, and kill switch sells wait until this report has shown them.
+    missed(date, orders, low_balance) gets those signals, and valued(date) is called after every date."""
     received = list(book.pending)
     fills, events, unsent, held_back = [], [], [], []
     for d in todo:
@@ -50,6 +51,7 @@ def catch_up(book, todo, frames, universe, strategy, real):
         day_fills, _, day_events = book.step(d, bars, frames, universe, strategy)
         fills += day_fills
         events += [(d, e) for e in day_events]
+        valued(d)
         if not real or d == todo[-1]:
             continue
         new = [o for o in book.pending if all(o is not r for r in received)]
@@ -61,6 +63,7 @@ def catch_up(book, todo, frames, universe, strategy, real):
             elif o["sym"] not in {r["sym"] for r in received}:
                 held_back.append(o)
         unsent += [(d, "BUY", x["sym"], x["why"]) for x in book.low_balance]
+        missed(d, [o for o in new if o["why"] != "kill switch"], book.low_balance)
         book.pending = list(received)
     book.pending += [o for o in held_back if o["sym"] in book.positions]
     return fills, events, unsent
@@ -82,7 +85,9 @@ def unsent_lines(unsent, book, frames, last):
     return lines
 
 
-def run(cfg, appr, plugin, strategy, h, records, today=None):
+def run(cfg, appr, plugin, strategy, h, records, today=None, now=None):
+    """now is when the run started; it decides the trade date shown for each order."""
+    now = now or datetime.now(timezone.utc)
     name = cfg["name"].upper()
     mode, fails = gate.resolve_mode(cfg, appr, records, strategy.name, h, plugin)
     real = mode in ("alert", "live")
@@ -91,6 +96,9 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     if warning:
         (print if mode == "off" else alerts.send)(warning)
     if mode == "off":
+        with records.transaction():
+            for book_name in ("paper", "real"):
+                records.expire_signals(cfg["name"], book_name)
         print(f"[{name}] mode is off; nothing to do")
         return None
     uf = path("records", cfg["name"], "universe.json")
@@ -109,13 +117,14 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
         alerts.send("\n".join(lines + ["Data check FAILED: no data received. Bot did nothing today."]))
         return None
     with records.transaction():
-        text, message = process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines)
+        records.expire_signals(cfg["name"], "paper" if real else "real")  # the book this run does not use
+        text, message = process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines, now)
     if message:  # only now is everything saved
         alerts.send(message)
     return text
 
 
-def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines):
+def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines, now):
     """Run the book over the loaded data and save it. Returns (report, message to send once saved)."""
     name = cfg["name"].upper()
     real = mode in ("alert", "live")
@@ -124,7 +133,9 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     book_name = "real" if real else "paper"
     state = records.get_state(cfg["name"], book_name)
     # The client's limit applies to real money only. Paper and backtest run without it.
-    limit = float(appr["max_capital"]) if real else None
+    limit = records.capital_limit(cfg["name"]) if real else None
+    if real and limit is None:  # the gate refuses real modes without one
+        raise SystemExit(f"[{name}] no capital limit. Nothing was done.")
     if real:
         state = fund(state, limit)
     book = Book(cfg, plugin, state, limit=limit)
@@ -154,12 +165,32 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         return None, "\n".join(lines + [f"Data check FAILED: only {have[d]}/{len(universe)} shares have data for {d}. Bot did nothing today." for d in bad])
     last = good[-1]
     frames = {s: strategy.prepare(df).set_index("date") for s, df in data.items()}
-    fills, events, unsent = catch_up(book, good, frames, universe, strategy, real)
+    missed_rows = []
+
+    def missed(d, orders, low_balance):
+        # Never shown as an order, so it must never look like a new one.
+        missed_rows.extend(signals.rows(cfg, book, mode, d, orders, low_balance, state="expired"))
+
+    def valued(d):
+        start = state["funded"] if real else cfg["start_cash"]
+        records.put_equity(cfg["name"], book_name, mode, d, book.equity_prev, book.cash, start)
+
+    fills, events, unsent = catch_up(book, good, frames, universe, strategy, real, missed, valued)
     many = len(good) > 1
     events = [f"{d}: {e}" if many else e for d, e in events]
     for fl in fills:
         if not records.add_order(cfg["name"], mode, fl):
             events.append(f"Duplicate order blocked: {fl['symbol']} {fl['side']} {fl['date']}")
+    current = signals.rows(cfg, book, mode, last, book.pending, book.low_balance, now)
+    if not real:  # in the real book only the client's answer makes a row "filled"
+        for fl in fills:
+            # A buy is tried only at the first open after its signal; a sell waits until it can be done.
+            if fl["side"] == "SELL" or fl["date"] == good[0]:
+                records.fill_signal(cfg["name"], fl)
+    # A row that is issued again with the same id stays open: closing it would hide an order that is still waiting.
+    records.close_signals(cfg["name"], book_name, last, keep=[r["id"] for r in current])
+    for row in current + missed_rows:
+        records.add_signal(row)
     saved = book.state()
     if real:
         saved["funded"] = state["funded"]
