@@ -48,11 +48,11 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
     def check_password(request: Request, username: str, password: str) -> None:
         """One place for every password check (login, resume, capital limit), so they share one lock.
 
-        Failures are counted per client address. Behind the proxy (task P7) uvicorn puts the real address here.
+        Failures are counted per client address (IPv6: per /64). Behind Caddy uvicorn puts the real address here.
         The place is taken BEFORE the slow check, so parallel requests cannot pass the limit.
         """
         t = clock()
-        address = request.client.host if request.client else "unknown"
+        address = auth.limit_key(request.client.host) if request.client else "unknown"
         ticket = limiter.reserve(address, t)
         if ticket is None:
             log.warning("password check refused: too many failed attempts")

@@ -1,5 +1,6 @@
 """Login: password check, signed tokens that last 8 hours, and the lock after repeated failures."""
 import hmac
+import ipaddress
 import secrets
 import threading
 from collections import deque
@@ -95,6 +96,20 @@ class RevokedTokens:
     def contains(self, jti: str) -> bool:
         with self._lock:
             return jti in self._until
+
+
+def limit_key(address: str) -> str:
+    """What failed logins are counted against. One home or phone usually gets a whole IPv6 /64 and can change its
+    address inside it at will, so the /64 counts as one. An IPv4 address counts alone, also when written as IPv6."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return f"{ipaddress.IPv6Address(int(ip) >> 64 << 64)}/64"
 
 
 class LoginLimiter:

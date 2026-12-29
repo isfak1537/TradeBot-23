@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'links.dart';
+import 'push.dart';
 import 'screens/login_screen.dart';
+import 'screens/order_screen.dart';
 import 'shell.dart';
 import 'session.dart';
 import 'strings.dart';
@@ -10,11 +14,12 @@ import 'theme.dart';
 
 /// The whole app. It opens Main when a login token is stored, and Login when not.
 class TradeBotApp extends StatefulWidget {
-  const TradeBotApp({super.key, required this.api, this.now, this.linkOpener = openInBrowser});
+  const TradeBotApp({super.key, required this.api, this.now, this.linkOpener = openInBrowser, this.push = const NoPush()});
 
   final ApiClient api;
   final DateTime Function()? now;
   final LinkOpener linkOpener;
+  final Push push;
 
   @override
   State<TradeBotApp> createState() => _TradeBotAppState();
@@ -32,12 +37,19 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _ids = widget.push.ids.listen(_sendId);
+    _taps = widget.push.taps.listen((tap) {
+      _pending = tap;
+      _openPending();
+    });
     _start();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _ids.cancel();
+    _taps.cancel();
     super.dispose();
   }
 
@@ -51,9 +63,67 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   }
 
   Future<void> _start() async {
+    PushTap? started;
+    try {
+      started = await widget.push.initialTap();
+    } catch (_) {
+      started = null; // notifications must never keep the app from opening
+    }
     final token = await widget.api.tokens.read();
     if (!mounted) return;
+    _pending ??= started;
     setState(() => _stage = token == null ? _Stage.loggedOut : _Stage.loggedIn);
+    if (token != null) _afterLogin();
+  }
+
+  late final StreamSubscription<String> _ids;
+  late final StreamSubscription<PushTap> _taps;
+  PushTap? _pending; // a tap that waits for the login
+
+  /// Once logged in: ask for notifications, and open what a tap asked for.
+  void _afterLogin() {
+    _enablePush();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openPending());
+  }
+
+  Future<void> _enablePush() async {
+    try {
+      if (await widget.push.askPermission()) await widget.push.register();
+    } catch (_) {
+      // No notifications this time; the next start tries again.
+    }
+  }
+
+  Future<void> _sendId(String id) async {
+    if (_stage != _Stage.loggedIn) return;
+    try {
+      await widget.api.registerDevice(id);
+    } on LoginExpired {
+      _expire();
+    } catch (_) {
+      // The next start sends it again.
+    }
+  }
+
+  Future<void> _openPending() async {
+    final tap = _pending;
+    if (tap == null || _stage != _Stage.loggedIn) return;
+    _pending = null;
+    _navigator.currentState?.popUntil((r) => r.isFirst);
+    final id = tap.orderId;
+    if (id == null) {
+      _session.resumes.value++; // ask the server again
+      return;
+    }
+    try {
+      // The order id starts with its market. Without this answer we cannot say whether the money is fake, so we open
+      // nothing: Main then shows what is wrong.
+      final paper = isPaper(await widget.api.home(), id.split('-').first);
+      if (!mounted || _stage != _Stage.loggedIn) return;
+      _navigator.currentState?.push(MaterialPageRoute<void>(builder: (_) => OrderScreen(orderId: id, paper: paper)));
+    } on LoginExpired {
+      _expire();
+    } catch (_) {}
   }
 
   /// Any screen calls this when the server says the login is no longer valid.
@@ -75,6 +145,8 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     _loggingOut = true;
     _session.loggingOut.value = true;
     final told = await widget.api.logout(); // tells the server, and removes the token from the phone either way
+    // This phone stops getting notifications. It must not hold the logout up. An expired login does not do this.
+    unawaited(widget.push.unregister().catchError((_) {}));
     _loggingOut = false;
     _session.loggingOut.value = false;
     _navigator.currentState?.popUntil((r) => r.isFirst);
@@ -103,6 +175,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
                 _expired = false;
                 _notTold = false;
                 _stage = _Stage.loggedIn;
+                _afterLogin();
               }),
             ),
           _Stage.loggedIn => HomeShell(onLogout: _logout),

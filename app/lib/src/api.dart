@@ -167,6 +167,11 @@ class ApiClient {
     await tokens.write(token);
   }
 
+  /// This phone for notifications. `installationId` comes from Firebase.
+  Future<void> registerDevice(String installationId) async {
+    await _send('POST', ['v1', 'devices'], body: {'installation_id': installationId, 'platform': 'android'});
+  }
+
   /// Logs out: tells the server to cancel this token (`POST /v1/logout`, no body), then removes the token from the
   /// phone. The token is removed whatever the answer, so the client can always leave. Returns true when the server
   /// was told (or had already refused the token), false when it could not be told (no connection, too slow, 5xx).
