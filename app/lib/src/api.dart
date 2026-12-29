@@ -54,11 +54,13 @@ class ApiClient {
     required http.Client client,
     required this.tokens,
     this.timeout = const Duration(seconds: 15),
+    this.logoutTimeout = const Duration(seconds: 5),
   }) : _http = client;
 
   final Uri baseUrl;
   final TokenStore tokens;
   final Duration timeout;
+  final Duration logoutTimeout;
   final http.Client _http;
 
   Uri _uri(List<String> segments, [Map<String, String>? query]) => baseUrl.replace(
@@ -133,8 +135,26 @@ class ApiClient {
     await tokens.write(token);
   }
 
-  /// Removes the token from the phone. The contract has no logout path yet, so the server is not told.
-  Future<void> logout() => tokens.clear();
+  /// Logs out: tells the server to cancel this token (`POST /v1/logout`, no body), then removes the token from the
+  /// phone. The token is removed whatever the answer, so the client can always leave. Returns true when the server
+  /// was told (or had already refused the token), false when it could not be told (no connection, too slow, 5xx).
+  Future<bool> logout() async {
+    final token = await tokens.read();
+    if (token == null) return true; // nothing to cancel
+    var told = false;
+    try {
+      final request = http.Request('POST', _uri(['v1', 'logout']))
+        ..headers.addAll({'Accept': 'application/json', 'Authorization': 'Bearer $token'});
+      final response = await http.Response.fromStream(await _http.send(request).timeout(logoutTimeout)).timeout(logoutTimeout);
+      // 200 = cancelled. 401 = the server already refuses this token, so nothing is left to cancel.
+      told = response.statusCode == 200 || response.statusCode == 401;
+    } catch (_) {
+      told = false;
+    } finally {
+      await tokens.clear();
+    }
+    return told;
+  }
 
   Future<List<MarketHome>> home() async {
     final json = await _send('GET', ['v1', 'home']);
