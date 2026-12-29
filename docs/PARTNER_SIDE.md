@@ -74,7 +74,7 @@ App, other screens (P4), checked 2026-12-29:
 - **Package (pub.dev):** `url_launcher` 6.3.3, published by flutter.dev from the `flutter/packages` repository, a "Flutter Favorite". Its licence file is a BSD-style licence ("Copyright 2013 The Flutter Authors"). It opens a link in the phone's browser. Android 11 and newer need a `<queries>` entry for `https` in `AndroidManifest.xml` (added). The chart on Result is drawn with Flutter itself, so no chart package.
 - **Android tools (installed on this PC):** Android SDK platform 36, build-tools 36.0.0, NDK 28.2.13676358, JDK 17 and an emulator image, in `C:\Users\User\develop\android-sdk`. About 5.8 GB. The command-line `sdkmanager` here names packages with `/` (for example `ndk/28.2.13676358`). `flutter config --android-sdk` and `--jdk-dir` point Flutter at them.
 
-Not checked: the app on a real screen. The look is checked only by widget tests until the Android SDK is installed and a phone is connected. The Bangla words were written from memory, with no native review: Raian should read them. There is no web build: Ishfaq left it out until we know the client's phone. PostgreSQL 18 behaviour on Windows (P5) is also not checked.
+Not checked: the app on a real phone. The P3 screens were run once on an Android 36 emulator against a local test server (login, Main, Order, Confirm, leaving and coming back, Save, Done). The P4 screens were not run on any screen yet: they are checked only by widget tests. The Bangla words were written from memory, with no native review: Raian should read them. There is no web build: Ishfaq left it out until we know the client's phone. PostgreSQL 18 behaviour on Windows (P5) is also not checked.
 
 ## What happens in the back end (learning notes)
 
