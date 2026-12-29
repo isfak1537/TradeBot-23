@@ -105,10 +105,10 @@ class TestConfig(unittest.TestCase):
                 with self.assertRaises(ConfigError):
                     load_settings(good_env(**{name: "   "}))
 
-    def test_data_mode_must_be_fake_in_p1(self):
+    def test_data_mode_must_be_fake_or_real(self):
         with self.assertRaises(ConfigError) as cm:
-            load_settings(good_env(TRADEBOT_DATA="real"))
-        self.assertIn("P5", str(cm.exception))
+            load_settings(good_env(TRADEBOT_DATA="real"))  # real needs the database address (tests/test_real_store.py)
+        self.assertIn("API_DATABASE_URL", str(cm.exception))
         with self.assertRaises(ConfigError):
             load_settings(good_env(TRADEBOT_DATA="whatever"))
 

@@ -128,7 +128,7 @@ class FakeStore(Store):
     """Everything is kept in memory and guarded by one lock, so two requests never write at the same time.
 
     The answers the client sends (confirm, skip, stop, resume, capital limit) really change this data, so the
-    tests can check them. They are lost when the server stops. P5 replaces this with the real database.
+    tests can check them. They are lost when the server stops. TRADEBOT_DATA=real uses RealStore (the database) instead.
     """
 
     def __init__(self, now: Callable[[], datetime], halted=()):
