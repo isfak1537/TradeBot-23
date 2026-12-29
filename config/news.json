@@ -9,6 +9,7 @@
     "dse": ["dse.com.bd", "dsebd.org", "cse.com.bd", "sec.gov.bd", "bb.org.bd", "thedailystar.net", "tbsnews.net",
             "dhakatribune.com", "newagebd.net", "prothomalo.com", "unb.com.bd"],
     "cse": ["dse.com.bd", "dsebd.org", "cse.com.bd", "sec.gov.bd", "bb.org.bd", "thedailystar.net", "tbsnews.net",
-            "dhakatribune.com", "newagebd.net", "prothomalo.com", "unb.com.bd"]
+            "dhakatribune.com", "newagebd.net", "prothomalo.com", "unb.com.bd"],
+    "binance": ["binance.com", "sec.gov", "cftc.gov", "coindesk.com", "theblock.co", "reuters.com", "apnews.com"]
   }
 }

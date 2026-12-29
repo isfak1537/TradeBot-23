@@ -2,17 +2,23 @@
 import math
 from datetime import date, datetime, time, timedelta, timezone
 
+from core import quantity
+from core.book import decimals, min_cost
+
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 def trade_date(cfg, signal_date, now=None):
     """The first trading weekday after signal_date on which the client can still act at the time `now`.
-    Today counts only before the market opens. Without `now` it is simply the next trading day. Holidays are unknown."""
+    Today counts only before the market opens; a market that trades round the clock always counts today, in UTC.
+    Without `now` it is simply the next trading day. Holidays are unknown."""
     days = cfg.get("trading_days")
     if not days:
         raise SystemExit(f"[{cfg['name']}] trading_days is not set in config/markets.json")
     day = date.fromisoformat(signal_date) + timedelta(days=1)
-    if now is not None:
+    if now is not None and cfg.get("round_the_clock"):
+        day = max(day, now.astimezone(timezone.utc).date())
+    elif now is not None:
         opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
         local = now.astimezone(opens.tzinfo if opens else timezone.utc)
         before_open = opens is not None and local.time() < opens.replace(tzinfo=None)
@@ -58,7 +64,7 @@ def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="wai
             out.append(row(sym, "SELL", why, held["qty"], book.last_close.get(sym, held["px"])))
             continue
         close = book.last_close[sym]
-        cost = close * (1 + fee)
+        unit, cost = close * (1 + fee), min_cost(cfg, close)
         if "amount" in o:  # real book: the book has already reserved this much under the limit
             available = o["amount"]
         else:
@@ -66,7 +72,9 @@ def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="wai
         low = available < cost
         if not low and "amount" not in o:
             cash -= available
-        out.append(row(sym, "BUY", o["why"], 0 if low else math.floor(available / cost), close, low, available, cost))
+        places = decimals(cfg)
+        qty = 0 if low else quantity.down(available / unit, places) if places else math.floor(available / unit)
+        out.append(row(sym, "BUY", o["why"], qty, close, low, available, cost))
     for x in low_balance:
         out.append(row(x["sym"], "BUY", x["why"], 0, book.last_close[x["sym"]], True, x["available"], x["cost"]))
     return out

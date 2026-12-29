@@ -294,7 +294,7 @@ def _recheck(cfg, appr, plugin, strategy, h, records, claude, now):
         return f"{head}: mode is off; nothing to do"
     book_name = "real" if mode in ("alert", "live") else "paper"
     opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
-    local = now.astimezone(opens.tzinfo if opens else notify.DHAKA)
+    local = notify.local_time(cfg, now)
     today = local.date().isoformat()
 
     def open_buys():

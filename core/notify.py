@@ -9,6 +9,14 @@ from core import signals
 DHAKA = timezone(timedelta(hours=6))  # for a market without an opening time
 
 
+def local_time(cfg, now):
+    """`now` in the market's zone: UTC for a market that trades round the clock, else that of `opens`, else Dhaka."""
+    if cfg.get("round_the_clock"):
+        return now.astimezone(timezone.utc)
+    opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
+    return now.astimezone(opens.tzinfo if opens else DHAKA)
+
+
 def show(text):
     """Print. A console that cannot write Bangla must not stop a run."""
     try:
@@ -92,8 +100,7 @@ class Outbox:
 def remind(records, cfg, now):
     """One answer_due message per trade_date for orders still waiting for an answer, and one on every trading day while a
     placed order has no result. Returns the printed text or None."""
-    opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
-    local = now.astimezone(opens.tzinfo if opens else DHAKA)
+    local = local_time(cfg, now)
     today = local.date().isoformat()
     midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
     trading_day = signals.WEEKDAYS[local.weekday()] in cfg.get("trading_days", signals.WEEKDAYS)

@@ -1,3 +1,5 @@
+from datetime import date
+
 from core.broker import NotConnected
 
 
@@ -12,6 +14,14 @@ class MarketPlugin:
 
     def load_history(self, start, end, symbols=None, use_cache=True):
         raise NotImplementedError
+
+    def today(self, now):
+        """The market's date of a run at the time `now`. Without its own calendar, the date of this computer."""
+        return date.today().isoformat()
+
+    def counted_day(self, today):
+        """The price date that counts as a paper day in a run on `today`."""
+        return today
 
     def settle_days(self, date_str):
         return 0

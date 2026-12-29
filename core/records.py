@@ -125,6 +125,11 @@ def numeric(x):
     return Decimal(repr(float(x)))
 
 
+def amount(qty):
+    """A quantity for the database: a whole number without ".0", a fraction as it is."""
+    return Decimal(int(qty)) if float(qty).is_integer() else numeric(qty)
+
+
 def plain(row):
     """A row as Python values: dates as text, numeric as int when whole and float otherwise."""
     for k, v in row.items():
@@ -215,7 +220,7 @@ class Records:
         ret = None if fill.get("ret") is None else numeric(fill["ret"])
         done = self.db.execute("INSERT INTO orders (key, market, date, symbol, side, qty, price, mode, reason, ret) "
                                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key) DO NOTHING",
-                               (key, market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]), numeric(fill["price"]),
+                               (key, market, fill["date"], fill["symbol"], fill["side"], amount(fill["qty"]), numeric(fill["price"]),
                                 mode, fill["reason"], ret))
         return done.rowcount == 1
 
@@ -225,7 +230,7 @@ class Records:
         self.db.execute("INSERT INTO orders (key, market, date, symbol, side, qty, price, mode, reason, ret) "
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key) DO UPDATE SET "
                         "qty = excluded.qty, price = excluded.price, ret = excluded.ret",
-                        (f"sig:{signal_id}", market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]),
+                        (f"sig:{signal_id}", market, fill["date"], fill["symbol"], fill["side"], amount(fill["qty"]),
                          numeric(fill["price"]), mode, fill["reason"], ret))
 
     def void_fill(self, signal_id):
@@ -236,7 +241,8 @@ class Records:
         """[(date, symbol, side, qty, price, mode, reason)]"""
         rows = self.db.execute("SELECT date, symbol, side, qty, price, mode, reason FROM orders WHERE market=%s "
                                'ORDER BY date, symbol COLLATE "C", side, mode', (market,))
-        return [(r[0].isoformat(), r[1], r[2], r[3], float(r[4]), r[5], r[6]) for r in rows]
+        return [(r[0].isoformat(), r[1], r[2], int(r[3]) if r[3] == int(r[3]) else float(r[3]), float(r[4]), r[5], r[6])
+                for r in rows]
 
     def add_signal(self, row):
         """Writing the same signal twice does nothing."""
