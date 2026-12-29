@@ -514,6 +514,13 @@ class Records:
         return self._rows("SELECT id, headline, event, direction, url, published FROM news WHERE market=%s "
                           "AND symbol IS NOT DISTINCT FROM %s AND published >= %s ORDER BY id", (market, symbol, since))
 
+    def news_for_app(self, market, symbol=None, limit=200):
+        """Saved news of a market for the app, newest first, at most `limit` items. symbol None: every item of the
+        market, shares and the whole market; a name: only that share."""
+        where, values = ("", (market, limit)) if symbol is None else (" AND symbol = %s", (market, symbol, limit))
+        return self._rows("SELECT symbol, headline, event, direction, url, published, checked_at FROM news WHERE market=%s"
+                          f"{where} ORDER BY published DESC, id DESC LIMIT %s", values)
+
     def add_suggestion(self, market, symbol, signal_id, stance, text, urls):
         self.db.execute("INSERT INTO suggestions (market, symbol, signal_id, stance, text, urls) VALUES (%s,%s,%s,%s,%s,%s)",
                         (market, symbol, signal_id, stance, text, list(urls)))
