@@ -1,4 +1,5 @@
 """All storage, in PostgreSQL. SQL lives only here and in core/migrations/."""
+import contextlib
 import hashlib
 import json
 import os
@@ -93,9 +94,41 @@ def migrate(url=None, schema=SCHEMA, directory=MIGRATIONS):
         return done
 
 
+# ---- for the backup (core/backup.py)
+
+
+def table_counts(conn):
+    """{table: rows} of every table in the schema tradebot."""
+    names = [r[0] for r in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = %s ORDER BY tablename", (SCHEMA,))]
+    query = sql.SQL("SELECT count(*) FROM {}")
+    return {n: conn.execute(query.format(sql.Identifier(SCHEMA, n))).fetchone()[0] for n in names}
+
+
+@contextlib.contextmanager
+def snapshot(conn):
+    """Yields (snapshot id, row counts). pg_dump given this id sees exactly the counted rows while the block is open."""
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        name = conn.execute("SELECT pg_export_snapshot()").fetchone()[0]
+        yield name, table_counts(conn)
+
+
+def empty_check_database(conn, name):
+    """Drop the schema tradebot in the check database, and nothing else. Two backups never restore into it at once."""
+    if conn.execute("SELECT current_database()").fetchone()[0] != name:
+        raise SystemExit(f"The check database is not {name}. Nothing was dropped.")
+    conn.execute("SELECT pg_advisory_lock(hashtext('tradebot-restore-check'))")  # until the connection closes
+    conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(SCHEMA)))
+
+
 def numeric(x):
     """The exact shortest form of a float, so reading it back gives the same float."""
     return Decimal(repr(float(x)))
+
+
+def amount(qty):
+    """A quantity for the database: a whole number without ".0", a fraction as it is."""
+    return Decimal(int(qty)) if float(qty).is_integer() else numeric(qty)
 
 
 def plain(row):
@@ -188,7 +221,7 @@ class Records:
         ret = None if fill.get("ret") is None else numeric(fill["ret"])
         done = self.db.execute("INSERT INTO orders (key, market, date, symbol, side, qty, price, mode, reason, ret) "
                                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key) DO NOTHING",
-                               (key, market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]), numeric(fill["price"]),
+                               (key, market, fill["date"], fill["symbol"], fill["side"], amount(fill["qty"]), numeric(fill["price"]),
                                 mode, fill["reason"], ret))
         return done.rowcount == 1
 
@@ -198,7 +231,7 @@ class Records:
         self.db.execute("INSERT INTO orders (key, market, date, symbol, side, qty, price, mode, reason, ret) "
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key) DO UPDATE SET "
                         "qty = excluded.qty, price = excluded.price, ret = excluded.ret",
-                        (f"sig:{signal_id}", market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]),
+                        (f"sig:{signal_id}", market, fill["date"], fill["symbol"], fill["side"], amount(fill["qty"]),
                          numeric(fill["price"]), mode, fill["reason"], ret))
 
     def void_fill(self, signal_id):
@@ -209,7 +242,8 @@ class Records:
         """[(date, symbol, side, qty, price, mode, reason)]"""
         rows = self.db.execute("SELECT date, symbol, side, qty, price, mode, reason FROM orders WHERE market=%s "
                                'ORDER BY date, symbol COLLATE "C", side, mode', (market,))
-        return [(r[0].isoformat(), r[1], r[2], r[3], float(r[4]), r[5], r[6]) for r in rows]
+        return [(r[0].isoformat(), r[1], r[2], int(r[3]) if r[3] == int(r[3]) else float(r[3]), float(r[4]), r[5], r[6])
+                for r in rows]
 
     def add_signal(self, row):
         """Writing the same signal twice does nothing."""
@@ -404,6 +438,32 @@ class Records:
         """Signal rows of a book, in one state or in all."""
         return self._rows("SELECT * FROM signals WHERE market=%s AND mode = ANY(%s) AND (%s::text IS NULL OR state = %s) "
                           'ORDER BY trade_date, id COLLATE "C"', (market, modes, state, state))
+
+    @contextlib.contextmanager
+    def run_lock(self, market):
+        """Yields False when another daily run of this market holds the lock. Never waits."""
+        key = f":tradebot-daily:{market}"
+        got = self.db.execute("SELECT pg_try_advisory_lock(hashtext(current_schema() || %s))", (key,)).fetchone()[0]
+        try:
+            yield got
+        finally:
+            if got and not self.db.closed:  # a closed connection has given the lock back
+                self.db.execute("SELECT pg_advisory_unlock(hashtext(current_schema() || %s))", (key,))
+
+    # ---- the watchdog (core/watchdog.py)
+
+    def lock_watchdog(self, market):
+        """Inside a transaction: two watchdogs of one market never run at once."""
+        self.db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"tradebot-watchdog:{market}",))
+
+    def daily_run_done(self, market, start, end):
+        """True when a daily run that finished from start up to end went well. A news run does not count."""
+        return self.db.execute("SELECT 1 FROM runs WHERE market=%s AND command = 'daily' AND ok "
+                               "AND finished >= %s AND finished < %s", (market, start, end)).fetchone() is not None
+
+    def message_between(self, market, kind, body, start, end):
+        return self.db.execute("SELECT 1 FROM messages WHERE market=%s AND kind=%s AND body=%s AND created >= %s "
+                               "AND created < %s", (market, kind, body, start, end)).fetchone() is not None
 
     def start_run(self, command, market):
         return self.db.execute("INSERT INTO runs (command, market) VALUES (%s,%s) RETURNING id", (command, market)).fetchone()[0]

@@ -41,7 +41,8 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   answered it (`placed`, `filled` or `skipped`), it is not issued again.
 - `trade_date` is the first trading day after `signal_date` on which the client can still act. Today counts only if the
   run is saved before the market opens; the news step comes first, so a run that passes the opening gives the next day. `trading_days` and `opens` are in `config/markets.json`. Holidays are unknown.
-  In paper the date is only what the app shows: it changes no fill.
+  In paper the date is only what the app shows: it changes no fill. For a market that trades round the clock
+  (`round_the_clock`), today counts too, in UTC.
 - Orders from the newest price date are saved as `waiting`, also when the bot runs late. Real-book signals from missed
   days are saved as `expired`. Paper signals from missed days were never shown and are not saved.
 - When a newer price date is processed, older `waiting` rows are closed: paper rows become `filled` if the book filled
@@ -94,6 +95,22 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - `equity` holds one row per market, book and date. When a switch is followed by a run on a price date the old book had
   already recorded, the new book's row replaces that one day.
 
+## Crypto (`binance`)
+
+- Prices are daily candles from Binance's public market data host, `https://data-api.binance.vision`. It needs no account
+  and no key. The code has no account address, order path or key. The money is fake and stays in our own book.
+- Coins are quoted in USDT; 1 USDT is counted as 1 USD.
+- The candidate coins are `symbols` in `config/markets.json`. The backtest chooses the universe from them by traded
+  value. The list was written in 2026 and holds coins that survived, so a backtest over earlier years looks better than
+  it should.
+- A day is a UTC day, and coins trade every day. A candle counts only when its close time is past. A paper day counts
+  when the newest price date is yesterday in UTC.
+- A quantity has up to 6 decimals (`qty_decimals`) and is only ever rounded down. A buy under 10 USD (`min_order`) is not
+  made.
+- **A small error in favour of the fake result:** the daily run comes some minutes after the UTC day has started, but the
+  simulated fill uses the opening price of that day. Nobody could have placed an order at that price any more.
+- There is no `alert` and no `live` for this market.
+
 ## News
 
 - `run.py daily` asks Claude after a dry run of the book and before the transaction that saves it. Without
@@ -133,7 +150,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 
 ## Broker orders
 
-Only for a market with a broker connection. DSE and CSE have none, and nothing calls the executor yet (task L9).
+Only for a market with a broker connection. DSE and CSE have none, and nothing calls the executor yet (task L9, part B).
 
 - `client_order_id` is the signal id. The order is saved and committed before it is sent, and the row becomes `placed`
   then, so no run and no Stop expires an order that may be at the broker.
@@ -155,6 +172,27 @@ Only for a market with a broker connection. DSE and CSE have none, and nothing c
 - A `runs` row without `finished` is still running, or did not end well.
 - `runs.command` is `daily` or `news`. `last_run` in `/v1/home` comes only from the newest `daily` row, because a news
   check brings no new prices.
+
+## Schedule, watchdog and backup
+
+`deploy/crontab` starts everything, in Dhaka time; the server's time zone must be Asia/Dhaka. `binance` runs every day:
+`daily` at 06:10 and the watchdog at 06:40, after the UTC day has ended at 06:00 in Dhaka.
+
+- Only one `run.py daily` of a market runs at a time (a session advisory lock). A second one prints that a run is
+  already going, changes nothing, writes no `runs` row and no message, and ends without an error.
+- `run.py watchdog <market>`: on a trading day in the market's time zone (the UTC day for `binance`), when no `daily` run with `ok` finished today,
+  it writes one `run_failed` message, at most one per market and day. A `news` run does not count. A daily run that is
+  still going at 15:30 has not finished, so it is reported too. Nothing when the market is `off`.
+- `run.py backup` dumps the schema `tradebot` into `backups/` (custom format, mode 600), restores it into the check
+  database and compares the row count of every table with counts from the same snapshot. Only then is the file given its
+  name `tradebot-<date>-<time>-<microseconds>.dump`, and only then are older backups deleted: the newest 14 with that
+  kind of name stay, and no other file is ever touched.
+- It reads two addresses. `BACKUP_DATABASE_URL` is the database to back up, as `tradebot_owner`, which can read every
+  table. `BACKUP_CHECK_DATABASE_URL` is the check database, which must be named exactly `tradebot_restore_check`; every
+  other name is refused. Only its schema `tradebot` is dropped and restored. Neither address is printed.
+- A failed backup writes one `run_failed` message ("Backup হয়নি। দলনেতাকে জানান।") with `DATABASE_URL`, under the
+  first market of `config/markets.json`, and ends with an error. When the database is gone, it only prints that.
+- The backups are on the same machine as the database. A copy elsewhere is not made.
 
 ## Where the fields of docs/API.md come from
 

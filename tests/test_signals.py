@@ -55,7 +55,7 @@ class TestTradeDate(tc.Base):
         self.assertEqual(signals.trade_date(self.market("dse"), "2026-12-14", at("2026-12-14", "08:00")), "2026-12-15")
 
     def test_without_an_opening_time_today_does_not_count(self):
-        self.assertEqual(signals.trade_date(self.market("binance"), "2026-12-14", at("2026-12-16", "08:00")), "2026-12-17")
+        self.assertEqual(signals.trade_date(self.market("us"), "2026-12-14", at("2026-12-16", "08:00")), "2026-12-17")
 
     def test_a_market_without_trading_days_stops(self):
         with self.assertRaises(SystemExit) as stop:

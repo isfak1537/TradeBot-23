@@ -8,6 +8,7 @@ The app and the server both follow this file. Only the team lead approves a chan
 - Every path except `/v1/login` and `/health` needs the header `Authorization: Bearer <token>`.
 - Dates are `YYYY-MM-DD`. Times are ISO 8601 with an offset, for example `2026-12-28T15:02:00+06:00`.
 - Money and prices are numbers in the market's `currency`. Quantities are whole numbers for shares.
+  Crypto quantities may have up to 6 decimals. `us` and `binance` use USD.
 - Markets: `dse`, `cse`, `binance`, `us`. Modes: `off`, `paper`, `alert`, `live`.
 - All example values below are made up.
 
@@ -130,6 +131,8 @@ Optional filters: `market`, `date`, `state`.
 `news_result` is `buy`, `warn`, `block` or `sell`. A `block` order is listed for information only and cannot be placed; a client who bought anyway can still report it `filled`.
 `needs_confirm` is `false` when the bot fills or sends the order itself. The app then shows no confirm button.
 `available` is the most the bot allows for this order. `one_share_cost` is one share at `last_close` with the fee. Both are `null` for a sell.
+For `binance`, `one_share_cost` is the minimum order (10 USD) with the fee, and `low_balance` means that `available` does not
+cover it.
 `low_balance` is `true` for a buy signal when `available` does not cover one share. `suggested_qty` is then 0, and the bot does not
 count the order as bought. The app shows the label "Low balance" with both amounts. A client who adds money and buys anyway can
 still confirm it when `needs_confirm` is `true`, so that the bot follows the share and gives its sell signal later. A sell never has `low_balance`.

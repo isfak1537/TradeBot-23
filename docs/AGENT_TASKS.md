@@ -17,6 +17,7 @@ One task per session. The human reads the plan before the code and the diff befo
 | L8 | Client's answer changes the holdings | L5, L7 | - |
 | L9 | Global stocks on Alpaca paper, crypto prices from Binance | L6 | Free Alpaca paper account and its key |
 | L10 | Schedule, watchdog, backup | L8 | - |
+| L11 | Bonus shares, rights and splits on DSE and CSE | - | Open: find out what the price source does |
 | P1 | Server, login, fake data | - | - |
 | P2 | Confirm, skip, stop on fake data | P1 | - |
 | P3 | App: first six screens | P2 | Flutter installed |
@@ -308,6 +309,132 @@ Both markets stay `off` in `config/markets.json`. The lead turns on `paper`. Tes
 
 Done when: a daily paper run works on fixture data for both markets, and tests cover one winter and one summer date, a missing key, a part-fill, a rejected order and a repeated order. The human then runs one real paper order.
 
+### Decided by the lead
+
+Where this differs from the lines above, this wins. L9 is three pull requests:
+
+| Part | Branch | Content |
+| --- | --- | --- |
+| A | `feat/crypto-prices` | Fractions, migration, each market's own day, Binance prices |
+| B | `feat/broker-fills` | Book fed by broker fills, the executor command, Stop, limit price. Tested with `FakeBroker` only |
+| C | `feat/global-plugin` | Alpaca data and the paper adapter |
+
+Universe, money and fees:
+
+- The candidates are a fixed list in `config/markets.json`; the backtest picks by traded value. US: about 60 large NYSE
+  and Nasdaq shares, 30 are picked. Crypto: 20 large USDT pairs without stablecoins and leveraged tokens, 10 are picked.
+  A list written today favours what survived, so say that the backtest looks better than it should.
+
+| | `us` | `binance` |
+| --- | --- | --- |
+| Currency | USD | USD (1 USDT counted as 1 USD) |
+| Start cash | 100,000 | 10,000 |
+| Fee per side | 0.1% | 0.1% |
+| Slot / max positions | 10% / 10 | 10% / 5 |
+| Daily / total loss limit | 5% / 20% | 5% / 20% |
+
+Days:
+
+| | DSE, CSE | `us` | `binance` |
+| --- | --- | --- | --- |
+| Last finished day | as before | latest Alpaca calendar day whose close is 15 minutes or more past, New York time | yesterday in UTC |
+| Trade date | as before | next session of the calendar | the day after the signal date |
+| Paper day counts when | price date is today | price date is the last finished day | the same |
+
+- US times come from `zoneinfo("America/New_York")`. Pin `tzdata`: Windows has no time zone database.
+- For a broker market a day counts only when the broker was read and matched the book.
+- `alert` stays impossible for `binance` and `us` (`supports_alert` is false).
+- News sites for `us`: `sec.gov`, `nasdaq.com`, `nyse.com`, `federalreserve.gov`, `reuters.com`, `apnews.com`,
+  `prnewswire.com`, `businesswire.com`, `globenewswire.com`. Nothing has tested any site yet; do it when a key exists.
+
+### Part A: built
+
+Crypto prices, `qty_decimals`, `orders.qty` as `numeric`, the UTC day, the crontab lines of `binance`. See `docs/DATA.md`.
+
+- For `binance`, `one_share_cost` is the minimum order (10 USD) with the fee, and `low_balance` means that `available`
+  does not cover it.
+
+### Part B: the executor and broker fills
+
+When and at what price:
+
+- A new command `run.py execute <market>`. It sends on the trade date, in the first 60 minutes after the open. Nothing is
+  queued overnight.
+- `day` limit orders. Buy: last close +1%, rounded down to the cent. Normal sell: last close -3%. Sell because of the 20%
+  loss limit: last close -10%, so that it is not left unsold in a falling market.
+- A buy is sized with its limit price, so it never costs more than the cash and the reserved amount.
+
+What happens to open orders:
+
+| Event | Open buy | Open sell |
+| --- | --- | --- |
+| Stop | Cancelled after the 30 seconds | Cancelled |
+| 20% loss limit | Cancelled | Stays |
+| Severe news | Cancelled; the news recheck must also look at placed buys | Stays: news never blocks a sell |
+| Day ends | Expires; what filled stays | The same, then signalled again until sold |
+
+- `run.py stop` runs the executor after the 30 seconds. A stop from the app cancels only when the executor next runs, so
+  the executor also runs every few minutes while the market is open.
+
+Fills into the book:
+
+- The daily run first asks the status of the unfinished orders and sends nothing. Then `Book.take` takes the rows,
+  including part fills and later larger totals.
+- For a market with a broker there is no next-open fill in the book, `fill_signal` is not called and `needs_confirm` is
+  false. This depends on the plug-in (`has_broker`), never on whether a key is there.
+- It needs its own flag, not `confirm`: `confirm` would make `gate.paper_days` return 0 and the report call it a
+  rehearsal. `paper_confirm` is refused for such a market. The book without news is off for it.
+- A `placed` row left after a Stop becomes filled or expired at the next status question. When the broker cannot be read
+  it stays `placed` and its money stays reserved.
+- What feeds the real book depends on the market, not on the mode: without a broker always the client's answers, with a
+  broker always the broker's fills. So after `alert`, `live`, `alert` later corrections still work. Tests that use `live`
+  for simulated fills change; paper and backtest results do not. Write this as a new file in `docs/adr/`.
+
+When the broker cannot be read, or differs:
+
+| Case | Message: no amounts, once while it lasts | Report |
+| --- | --- | --- |
+| Not readable | Nothing is sent; open orders may still fill | The same, with the kind of error |
+| Not readable during Stop | The cancel failed; look at the broker | The same |
+| Positions differ | The mismatch message; sells are held back too | Shares and both quantities |
+| Cash differs | None | Both cash figures |
+| No key | "Not connected", nothing is done | The same |
+
+- **While our book and the broker differ, the daily run changes nothing and warns once.** Prices are adjusted for splits
+  but the book's share count is not, so a split would look like a large loss.
+- **A repair command** with which the lead repairs a paper book of a broker market, after a split or a mismatch. It
+  belongs to this work and must exist before `us` is turned on.
+- Add the crontab lines for `execute`. Times must be right in summer and in winter: the US open is 19:30 in Dhaka in
+  summer and 20:30 in winter.
+
+### Part C: Alpaca
+
+- The only trading address is `https://paper-api.alpaca.markets`. `https://data.alpaca.markets` is for prices only. Plain
+  `httpx`, no SDK. Headers `APCA-API-KEY-ID` and `APCA-API-SECRET-KEY`.
+- Prices: `/v2/stocks/bars`, `feed=sip`, `adjustment=split,dividend`, only finished days, all pages. **If Alpaca refuses
+  the historical prices of all exchanges, stop and tell the lead.** Never switch to IEX by itself.
+- Calendar `/v2/calendar`, read as New York time. Whole shares only.
+- Before sending, set `no_shorting` true and `max_margin_multiplier` "1"; if that fails, send nothing. Cash is the smaller
+  of `cash` and `non_marginable_buying_power`, never `buying_power`.
+- Always look a `client_order_id` up before sending it again. A lookup answered 404 means not found; anything else is
+  unknown. Read the status after every cancel (204 is only "accepted", 422 is "not cancelable"). `done_for_day` is open.
+  Back off on 429.
+- `run.py broker-check us`: a new command for the human. It places a one-share buy far below the market, repeats the id,
+  cancels, repeats again, asks for an unknown id and for historical prices of all exchanges.
+- Add the crontab lines for `us`, right in summer and in winter.
+- Report that Alpaca paper pays no dividends and charges no regulatory fees.
+
+Not confirmed in Alpaca's documentation when the plan was made:
+
+- A paper only account "is entitled to IEX data only"; whether it may read older SIP history.
+- Whether a repeated `client_order_id` is refused after the first order has ended.
+- What a lookup of an unknown id answers, the time zone of the calendar, the rate limit of the trading API, and whether an
+  order can fill while its cancel is pending.
+
+The human then makes a fresh paper account, sets `ALPACA_PAPER_KEY_ID` and `ALPACA_PAPER_SECRET`, runs `broker-check`,
+lets one real paper order fill, and checks that Binance answers from the machine that runs the bot. Binance's terms for
+this use are for the legal check.
+
 ## L10. Schedule, watchdog, backup
 
 Branch `feat/schedule`. Files: `run.py`, `core/`, `deploy/crontab`, tests.
@@ -318,6 +445,24 @@ Branch `feat/schedule`. Files: `run.py`, `core/`, `deploy/crontab`, tests.
 - `deploy/crontab`, Dhaka time: daily 15:00, watchdog 15:30, news 09:30, Sunday to Thursday; backup 02:00 every day.
 
 Done when: tests cover a missing run, a failed run, a second run at the same time, and a restored backup.
+
+---
+
+## L11. Bonus shares, rights and splits on DSE and CSE
+
+**Open. Not to be built yet. It must be solved before real money.**
+
+Problem: on the record date the price falls, but the number of shares in the book does not rise. The bot can see a loss
+that is not real, give a sell signal for it and reach a loss limit.
+
+Find out first:
+
+- Do the price sources (bdshare for DSE, stocksurferbd for CSE) adjust their history for bonus shares, rights and
+  splits? Is it the whole history, and from which day?
+- Where does the bot learn of such an event, its ratio and its record date? When do the new shares reach the account?
+- Rights cost money and the client may not take them. How does the client tell the bot?
+- What must change in the book (shares, average price, peak, the log of a book that waits for answers) and in the
+  backtest?
 
 ---
 

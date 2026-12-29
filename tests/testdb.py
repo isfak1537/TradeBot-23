@@ -65,3 +65,13 @@ def fresh(schema=records.SCHEMA):
     reset(schema)
     records.migrate(as_user("tradebot_owner"), schema=schema)
     return records.Records(as_user("tradebot_bot"), schema=schema)
+
+
+def other_database(name):
+    """The URL of a second test database on the same server, made when it is missing. Its name obeys the same rule."""
+    if not allowed(name):
+        raise RuntimeError(f"Tests refuse the database '{name}'")
+    with connect(URL) as conn:
+        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    return make_conninfo(URL, dbname=name)

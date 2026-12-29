@@ -6,8 +6,8 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from core import gate, holdings, news as newsdesk, notify, signals
-from core.book import Book
+from core import gate, holdings, news as newsdesk, notify, quantity, signals
+from core.book import Book, price_text
 from core.config import path
 from core.records import BOOK_MODES
 
@@ -120,7 +120,16 @@ def run(cfg, appr, plugin, strategy, h, records, today=None, now=None, sleep=tim
 def start(cfg, records, load, today=None, now=None, sleep=time.sleep, news=None):
     """One daily run with its row in `runs`. The row is saved first, so that also a failure while loading is recorded.
     load() returns (approvals, plug-in, strategy, strategy hash). now stands in for the clock in tests; the trade date
-    is worked out when the run is saved, after the news step. news is a core.news_client.Claude, or None without a key."""
+    is worked out when the run is saved, after the news step. news is a core.news_client.Claude, or None without a key.
+    While another daily run of this market is going, this one changes nothing and returns None."""
+    with records.run_lock(cfg["name"]) as free:
+        if not free:
+            notify.show(f"[{cfg['name'].upper()}] A daily run is already going; this one does nothing")
+            return None
+        return _locked(cfg, records, load, today, now, sleep, news)
+
+
+def _locked(cfg, records, load, today, now, sleep, news):
     run_id = records.start_run("daily", cfg["name"])
     try:
         appr, plugin, strategy, h = load()
@@ -194,7 +203,7 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
         raise SystemExit(f"[{name}] no universe yet: run the backtest first")
     with open(uf, encoding="utf-8") as f:
         universe = json.load(f)
-    today = today or date.today().isoformat()
+    today = today or plugin.today(now or datetime.now(timezone.utc))
     first = (date.fromisoformat(today) - timedelta(days=HISTORY_DAYS)).isoformat()
     data = plugin.load_history(first, today, symbols=universe, use_cache=False)
     lines = [f"[{name}] Daily report · mode {mode.upper()}"]
@@ -460,7 +469,7 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         # Only a run on the price date itself counts. A caught-up date never does, nor a day with Stop on.
         if stopped:
             lines.append("Not counted as a paper day: Stop is on")
-        elif last == today:
+        elif last == plugin.counted_day(today):
             records.add_paper_day(cfg["name"], h, last, book.equity_prev)
             saved_count = records.paper_day_count(cfg["name"], h)
             lines.append(f"Paper day {saved_count} of {int(appr.get('paper_days_required', 20))}")
@@ -491,7 +500,8 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     if blocked:
         lines += ["", "Blocked by news, not ordered:"] + [f"  BUY {sym}: {why}" for sym, why in blocked.items()]
     lines += ["", "Open positions:"]
-    lines += [f"  {k}: {p['qty']} @ {p['px']:.2f} (now {book.last_close.get(k, p['px']):.2f})" for k, p in book.positions.items()] or ["  none"]
+    lines += [f"  {k}: {quantity.text(p['qty'])} @ {price_text(cfg, p['px'])} "
+              f"(now {price_text(cfg, book.last_close.get(k, p['px']))})" for k, p in book.positions.items()] or ["  none"]
     eq = book.equity_prev
     start_value = book.funded if real or book.confirm else cfg["start_cash"]
     lines += ["", f"Value {cfg['currency']} {eq:,.0f} · cash {book.cash:,.0f} · change {(eq / start_value - 1) * 100:+.2f}%"]
