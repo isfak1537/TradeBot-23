@@ -205,7 +205,7 @@ class ApiClient {
     return _read(200, () => Order.fromJson(json));
   }
 
-  Future<Order> confirmFilled(String id, int qty, double price) async {
+  Future<Order> confirmFilled(String id, num qty, double price) async {
     final json = await _send('POST', ['v1', 'orders', id, 'confirm'], body: {'state': 'filled', 'qty': qty, 'price': price});
     return _read(200, () => Order.fromJson(json));
   }

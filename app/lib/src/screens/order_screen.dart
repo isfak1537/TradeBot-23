@@ -82,7 +82,7 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   List<Widget> _content(Order o) {
-    final guide = o.isBuy ? o.suggestedQty * (o.oneShareCost ?? o.lastClose) : o.suggestedQty * o.lastClose;
+    final guide = o.guide;
     return [
       const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 12), child: Text(Words.orderTitle, style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, height: 1.25))),
       if (widget.paper) const PaperBanner(),
@@ -93,18 +93,18 @@ class _OrderScreenState extends State<OrderScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(o.isBuy ? Words.buy : Words.sell, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
           Text(o.symbol, style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w800, height: 1.05)),
-          Text('${o.suggestedQty}${Words.sharesUnit}', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
+          Text(o.isCoin ? '${qtyText(o.suggestedQty)} ${Words.coinsUnit}' : '${qtyText(o.suggestedQty)}${Words.sharesUnit}', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
           if (o.lowBalance) ...[
             const SizedBox(height: 8),
             const Text(Words.lowBalance, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Palette.danger)),
-            if (o.oneShareCost != null) Text('${Words.oneShareCost}: ${moneyExact(o.currency, o.oneShareCost!)}', style: const TextStyle(fontSize: 17)),
+            if (o.oneShareCost != null) Text('${o.isCoin ? Words.smallestOrder : Words.oneShareCost}: ${moneyExact(o.currency, o.oneShareCost!)}', style: const TextStyle(fontSize: 17)),
             if (o.available != null) Text('${Words.available}: ${money(o.currency, o.available!)}', style: const TextStyle(fontSize: 17)),
           ],
           const Divider(height: 28, thickness: 2, color: Color(0x8012263F)),
           Row(children: [
             _Fact(Words.when, Words.dayMonth(DateTime.parse(o.tradeDate))),
-            _Fact(Words.lastClose, price(o.lastClose)),
-            if (!o.lowBalance) _Fact(o.isBuy ? Words.costAbout : Words.getAbout, money(o.currency, guide)),
+            _Fact(Words.lastClose, o.isCoin ? coinPrice(o.lastClose) : price(o.lastClose)),
+            if (!o.lowBalance) _Fact(o.isBuy ? Words.costAbout : Words.getAbout, o.isCoin ? moneyExact(o.currency, guide) : money(o.currency, guide)),
           ]),
         ]),
       ),
@@ -131,7 +131,7 @@ class _OrderScreenState extends State<OrderScreen> {
         if (o.filledPrice != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
-            child: Text('${o.filledQty}${Words.countUnit} × ${moneyExact(o.currency, o.filledPrice!)}', key: const Key('filled-line'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+            child: Text('${qtyText(o.filledQty)}${o.isCoin ? ' ${Words.coinsUnit}' : Words.countUnit} × ${unitPrice(o.currency, o.filledPrice!, coin: o.isCoin)}', key: const Key('filled-line'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
           ),
         const SizedBox(height: 14),
         OutlinedButton(

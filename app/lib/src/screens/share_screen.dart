@@ -29,9 +29,9 @@ class ShareScreen extends StatelessWidget {
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(20)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _Line(Words.lastClosePrice, moneyExact(p.currency, p.lastClose)),
-              _Line(Words.boughtPrice, moneyExact(p.currency, p.avgPrice)),
-              _Line(Words.youHold, '${p.qty}${Words.countUnit}'),
+              _Line(Words.lastClosePrice, unitPrice(p.currency, p.lastClose, coin: p.isCoin)),
+              _Line(Words.boughtPrice, unitPrice(p.currency, p.avgPrice, coin: p.isCoin)),
+              _Line(Words.youHold, '${qtyText(p.qty)}${p.isCoin ? ' ${Words.coinsUnit}' : Words.countUnit}'),
               _Line(Words.boughtOn, Words.dayMonth(DateTime.parse(p.boughtOn))),
               _Line(Words.profitLabel, '${up ? '+' : '−'}${moneyExact(p.currency, p.profit.abs())}', color: up ? Palette.good : Palette.danger),
               const Text(Words.beforeFees, style: TextStyle(fontSize: 14, color: Palette.muted)),
