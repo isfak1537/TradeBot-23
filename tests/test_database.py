@@ -344,7 +344,7 @@ class TestOneTransaction(tc.DBBase):
         self.script = tc.Script()
 
     def run_day(self, day):
-        with mock.patch.object(daily.alerts, "send") as send:
+        with mock.patch.object(daily.notify, "show") as send:
             daily.run(self.cfg, {}, tc.FakeBD(self.cfg), self.script, self.h, self.rec, today=day)
         return send
 
@@ -355,11 +355,12 @@ class TestOneTransaction(tc.DBBase):
         self.run_day("2026-12-14")
         before = self.saved()
         with mock.patch.object(self.rec, "add_paper_day", side_effect=RuntimeError("crash")), \
-                mock.patch.object(daily.alerts, "send") as send:
+                mock.patch.object(daily.notify, "show") as send:
             with self.assertRaises(RuntimeError):
                 daily.run(self.cfg, {}, tc.FakeBD(self.cfg), self.script, self.h, self.rec, today="2026-12-15")
         self.assertEqual(self.saved(), before)
-        send.assert_not_called()
+        printed = " ".join(c.args[0] for c in send.call_args_list)
+        self.assertNotIn("Daily report", printed)  # only the failure message is printed
         self.run_day("2026-12-15")
         self.assertTrue(self.rec.orders("dse"))
 
@@ -367,7 +368,7 @@ class TestOneTransaction(tc.DBBase):
         seen = []
         other = records.Records(testdb.as_user("tradebot_bot"))
         self.addCleanup(other.close)
-        with mock.patch.object(daily.alerts, "send", side_effect=lambda text: seen.append(other.get_state("dse"))):
+        with mock.patch.object(daily.notify, "show", side_effect=lambda text: seen.append(other.get_state("dse"))):
             daily.run(self.cfg, {}, tc.FakeBD(self.cfg), self.script, self.h, self.rec, today="2026-12-14")
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0]["last_date"], "2026-12-14")
+        self.assertTrue(seen)
+        self.assertEqual({s["last_date"] for s in seen}, {"2026-12-14"})

@@ -28,6 +28,9 @@ class Book:
     def equity(self):
         return self.cash + sum(p["qty"] * self.last_close.get(s, p["px"]) for s, p in self.positions.items())
 
+    def kill_orders(self):
+        return [{"sym": s, "side": "SELL", "why": "kill switch"} for s in self.positions]
+
     def money_in(self):
         """What the open shares cost, including the fee."""
         return sum(p["qty"] * p["px"] for p in self.positions.values()) * (1 + self.cfg["fee"])
@@ -37,7 +40,8 @@ class Book:
         size = self.cfg["slot"] * min(self.equity_prev, self.limit)
         return max(0.0, min(size, self.cash - waiting, self.limit - self.money_in() - waiting))
 
-    def step(self, d, bars, frames, universe, strategy):
+    def step(self, d, bars, frames, universe, strategy, quiet=False):
+        """quiet: the client pressed Stop. The book is valued as usual, but gives no signal of any kind."""
         fee, cfg, pl = self.cfg["fee"], self.cfg, self.plugin
         self.k += 1
         self.last_date = d
@@ -102,10 +106,14 @@ class Book:
         self.peak = max(self.peak, equity)
         if not self.halted and equity <= self.peak * (1 - cfg["kill_drawdown"]):
             self.halted = True
-            self.pending = [{"sym": s, "side": "SELL", "why": "kill switch"} for s in self.positions]
-            events.append(f"KILL SWITCH: value {equity:,.0f} is {cfg['kill_drawdown'] * 100:.0f}% below peak; all shares are now on the sell list")
+            text = f"KILL SWITCH: value {equity:,.0f} is {cfg['kill_drawdown'] * 100:.0f}% below peak"
+            if quiet:
+                events.append(f"{text}; no sell order, because Stop is on")
+            else:
+                self.pending = self.kill_orders()
+                events.append(f"{text}; all shares are now on the sell list")
         self.equity_prev = equity
-        if self.halted:
+        if self.halted or quiet:
             return fills, trades, events
         block_buys = day_change <= -cfg["daily_loss_limit"]
         if block_buys:

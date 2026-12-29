@@ -2,7 +2,7 @@
 import json
 import os
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import psycopg
@@ -17,6 +17,7 @@ SIGNAL_COLUMNS = ("id", "market", "currency", "mode", "signal_date", "trade_date
                   "last_close", "low_balance", "available", "one_share_cost", "state", "news_result", "needs_confirm",
                   "reason", "news_reason", "news_checked")
 SIGNAL_NUMBERS = ("suggested_qty", "last_close", "available", "one_share_cost")
+UNDO_WINDOW = timedelta(seconds=30)  # after a stop the client may undo it without the password
 
 
 def connect(url, name):
@@ -245,3 +246,142 @@ class Records:
         row = self.db.execute("SELECT max_capital FROM capital_limits WHERE market=%s ORDER BY id DESC LIMIT 1",
                               (market,)).fetchone()
         return float(row[0]) if row else None
+
+    # ---- stop and resume. run.py and the app's server both call these, so both give the same result.
+
+    def lock_flags(self):
+        """Inside a transaction: a stop or resume waits until this one is saved. Reading is not blocked."""
+        self.db.execute("LOCK TABLE flags IN SHARE MODE")
+
+    def flags(self, market):
+        with self.db.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT stopped, changed_by, changed_at, undo_until, expired_ids, resumed_at FROM flags WHERE market=%s",
+                        (market,))
+            row = cur.fetchone()
+        if row and row["resumed_at"]:
+            row["resumed_at"] = row["resumed_at"].astimezone(timezone.utc).isoformat()  # the books compare this text
+        return row
+
+    def _flag_row(self, market, by, now):
+        """The row of a market, made if missing and locked. The insert also waits for a run that is saving."""
+        self.db.execute("INSERT INTO flags (market, stopped, changed_by, changed_at) VALUES (%s, false, %s, %s) "
+                        "ON CONFLICT (market) DO NOTHING", (market, by, now))
+        self.db.execute("SELECT market FROM flags WHERE market=%s FOR UPDATE", (market,))
+        return self.flags(market)
+
+    def stop(self, market, by, now):
+        """Silence a market. Its waiting orders expire; nothing is sold. Returns the time until which it can be undone."""
+        with self.db.transaction():
+            flag = self._flag_row(market, by, now)
+            if flag["stopped"]:
+                return flag["undo_until"]  # already stopped: keep the first undo time
+            expired = [r[0] for r in self.db.execute(
+                "UPDATE signals SET state = 'expired' WHERE market=%s AND state = 'waiting' RETURNING id", (market,))]
+            until = now + UNDO_WINDOW
+            self.db.execute("UPDATE flags SET stopped = true, changed_by=%s, changed_at=%s, undo_until=%s, expired_ids=%s "
+                            "WHERE market=%s", (by, now, until, expired, market))
+            return until
+
+    def resume(self, market, by, now, password_ok):
+        """Returns "undone", "resumed", "not_stopped" or "password_needed". Only "resumed" changes what the books do."""
+        with self.db.transaction():
+            flag = self._flag_row(market, by, now)
+            halted = self.halted(market)
+            if not flag["stopped"] and not halted:
+                return "not_stopped"
+            undo = flag["stopped"] and not halted and now < flag["undo_until"]
+            if not undo and not password_ok:
+                return "password_needed"
+            if undo:  # bring back only the rows this stop expired and nobody answered since
+                self.db.execute("UPDATE signals SET state = 'waiting' WHERE id = ANY(%s::text[]) AND state = 'expired'",
+                                (flag["expired_ids"],))
+            # resumed_at is the last resume that was not an undo. An undone stop leaves it as it was.
+            self.db.execute("UPDATE flags SET stopped = false, changed_by=%s, changed_at=%s, undo_until = NULL, "
+                            "expired_ids = '{}', resumed_at = CASE WHEN %s THEN resumed_at ELSE %s END WHERE market=%s",
+                            (by, now, undo, now, market))
+            return "undone" if undo else "resumed"
+
+    def halted(self, market):
+        """True when the book of the running mode stopped at its loss limit and no resume came after that."""
+        safety = self.safety(market)
+        book = "real" if safety and safety["mode"] in BOOK_MODES["real"] else "paper"
+        state = self.get_state(market, book)
+        if not state or not state.get("halted"):
+            return False
+        flag = self.flags(market)
+        return (flag["resumed_at"] if flag else None) == state.get("seen_resume")
+
+    # ---- signals that a stop or a new issue needs to know about
+
+    def latest_issue(self, signal_id):
+        """(id, state, number) of the newest row issued as signal_id, signal_id-2, signal_id-3 ..., or None."""
+        row = self.db.execute(
+            "SELECT id, state, CASE WHEN id = %(id)s THEN 1 ELSE substr(id, length(%(id)s) + 2)::int END AS n FROM signals "
+            "WHERE id = %(id)s OR (starts_with(id, %(id)s || '-') AND substr(id, length(%(id)s) + 2) ~ '^[0-9]+$') "
+            "ORDER BY n DESC LIMIT 1", {"id": signal_id}).fetchone()
+        return row
+
+    def answered(self, market, book, symbol, side):
+        """True when the client placed or filled the newest row of this share and side."""
+        row = self.db.execute("SELECT state FROM signals WHERE market=%s AND mode = ANY(%s) AND symbol=%s AND side=%s "
+                              "ORDER BY signal_date DESC, created DESC, id DESC LIMIT 1",
+                              (market, BOOK_MODES[book], symbol, side)).fetchone()
+        return bool(row) and row[0] in ("placed", "filled")
+
+    # ---- the outbox, the runs and the safety row
+
+    def add_message(self, market, kind, title, body, signal_id=None):
+        self.db.execute("INSERT INTO messages (market, kind, title, body, signal_id) VALUES (%s,%s,%s,%s,%s)",
+                        (market, kind, title, body, signal_id))
+
+    def messages(self, market):
+        with self.db.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT kind, title, body, signal_id, created, sent, tries FROM messages WHERE market=%s ORDER BY id",
+                        (market,))
+            return cur.fetchall()
+
+    def sent_today(self, market, kind, body):
+        return self.db.execute(
+            "SELECT 1 FROM messages WHERE market=%s AND kind=%s AND body=%s "
+            "AND (created AT TIME ZONE 'Asia/Dhaka')::date = (now() AT TIME ZONE 'Asia/Dhaka')::date",
+            (market, kind, body)).fetchone() is not None
+
+    def lock_reminder(self, market):
+        """Inside a transaction: two reminders of one market never run at once."""
+        self.db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"tradebot-remind:{market}",))
+
+    def unanswered(self, market, today):
+        """[(id, trade_date)] of waiting orders that need an answer, newest trade_date first."""
+        rows = self.db.execute("SELECT id, trade_date FROM signals WHERE market=%s AND state = 'waiting' AND needs_confirm "
+                               'AND NOT low_balance AND trade_date <= %s ORDER BY trade_date DESC, id COLLATE "C"',
+                               (market, today))
+        return [(i, d.isoformat()) for i, d in rows]
+
+    def reminded(self, market, trade_date):
+        return self.db.execute("SELECT 1 FROM messages m JOIN signals s ON s.id = m.signal_id "
+                               "WHERE m.market=%s AND m.kind = 'answer_due' AND s.trade_date=%s",
+                               (market, trade_date)).fetchone() is not None
+
+    def start_run(self, command, market):
+        return self.db.execute("INSERT INTO runs (command, market) VALUES (%s,%s) RETURNING id", (command, market)).fetchone()[0]
+
+    def finish_run(self, run_id, ok, message=""):
+        self.db.execute("UPDATE runs SET finished = now(), ok=%s, message=%s WHERE id=%s", (ok, message, run_id))
+
+    def put_safety(self, row):
+        values = dict(row, checks=Jsonb(row["checks"]))
+        for k in ("daily_loss_limit_pct", "total_loss_limit_pct", "stop_value", "capital_used"):
+            values[k] = None if values[k] is None else numeric(values[k])
+        columns = [sql.Identifier(c) for c in values]
+        self.db.execute(sql.SQL("INSERT INTO safety ({}, checked_at) VALUES ({}, now()) ON CONFLICT (market) DO UPDATE SET "
+                                "{}, checked_at = now()").format(
+            sql.SQL(", ").join(columns), sql.SQL(", ").join(sql.Placeholder() * len(columns)),
+            sql.SQL(", ").join(sql.SQL("{0} = excluded.{0}").format(c) for c in columns)), list(values.values()))
+
+    def safety(self, market):
+        with self.db.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT market, currency, mode, requested_mode, checks, daily_loss_limit_pct, total_loss_limit_pct, "
+                        "stop_value, capital_used, paper_days, paper_days_required, checked_at FROM safety WHERE market=%s",
+                        (market,))
+            row = cur.fetchone()
+        return plain(row) if row else None

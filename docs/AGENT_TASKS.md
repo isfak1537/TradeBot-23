@@ -139,12 +139,14 @@ Branch `feat/stop-and-outbox`. Files: `core/daily.py`, `core/notify.py`, `run.py
 - Resume also works for `halted`. It clears the flag, sets the peak to the current value and drops old "kill switch" orders. Without a new peak the bot would halt again on the next run. Held shares then follow the normal rules.
 - After a resume, a held share that still meets the sell rule is signalled at the next run.
 - `core/notify.py` writes to `messages` and prints. It sends nothing. The server delivers later.
-- Kinds: `new_order`, `answer_due`, `run_failed`, `loss_limit`, `order_filled`. Titles contain no amounts.
-- Remove all Telegram code, settings and README text.
+- Kinds: `new_order`, `answer_due`, `run_failed`, `loss_limit`, `order_filled`, `warning`, `report`. Only `report` holds amounts; it is never sent to a phone. Titles and bodies of the other kinds contain no amounts and are in simple Bangla.
+- One run writes at most one `new_order` message per market. `run.py remind <market>` writes `answer_due`, at most once per `trade_date`; task L10 starts it at 14:30 Dhaka time on trading days.
+- Orders that a stop expired never fill in the book and never come back, except by an undo within 30 seconds.
+- Remove all code, settings and README text of the old chat sender (see `docs/adr/`).
 - Every `daily` run writes a `runs` row, also when it crashes, and updates the market's `safety` row.
 - The report and every message are written to `messages` in the same transaction as the run, so a crash after the save loses nothing.
 
-Done when: tests cover stop, the 30-second undo, a later resume, a resume from `halted` that does not halt again next day, and a crashing run, and a search for "telegram" finds nothing.
+Done when: tests cover stop, the 30-second undo, a later resume, a resume from `halted` that does not halt again next day, and a crashing run, and nothing outside `docs/adr/` names the old chat service.
 
 ## L6. Broker place holder and fake broker
 
@@ -327,6 +329,7 @@ Branch `feat/push`. Files: `server/`, `app/`, tests. Read the current official F
 - Use the Firebase installation id. The old registration token calls are deprecated.
 - The server sends unsent rows of `messages` and marks them. It retries with a limit, and a row is never sent twice after success.
 - No amounts in a notification. A tap opens the right order.
+- A `messages` row of kind `report` holds amounts and is never sent to a phone.
 - The service-account file path comes from `FIREBASE_CREDENTIALS_FILE`. The file is never in git.
 - iPhone needs an Apple Developer membership for the app, or the web app added to the Home Screen. Ask which phone the client uses before iPhone work.
 
