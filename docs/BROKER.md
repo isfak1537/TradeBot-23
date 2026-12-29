@@ -1,6 +1,7 @@
 # Connecting a broker
 
-`core/broker.py` says what a broker must do, `core/executor.py` sends the orders. No real broker is written yet. DSE and
+`core/broker.py` says what a broker must do, `core/executor.py` sends the orders (`run.py execute`). Only a broker
+marked `is_paper` is used, in every mode. No real broker is written yet. DSE and
 CSE have no broker API, so the client places those orders (`docs/adr/0005`).
 
 ## What to ask a broker for

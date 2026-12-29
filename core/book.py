@@ -114,9 +114,10 @@ def price_text(cfg, price):
 class Book:
     """Portfolio state and one-day step. Backtest and daily runs share this code."""
 
-    def __init__(self, cfg, plugin, state=None, limit=None, confirm=False):
+    def __init__(self, cfg, plugin, state=None, limit=None, confirm=False, broker=False):
         """limit is the client's capital limit, used in alert and live only. None means no limit.
-        confirm: nothing fills by itself; holdings and cash change only from the client's answers (take)."""
+        confirm: nothing fills by itself; holdings and cash change only from the client's answers (take).
+        broker: the same, but take gets the broker's fills, and a sell signal is kept until the shares are sold."""
         s = state or {}
         self.cfg, self.plugin = cfg, plugin
         self.limit = limit
@@ -133,10 +134,12 @@ class Book:
         self.funded = s.get("funded", self.cash)
         self.kept = {k: s[k] for k in KEPT if k in s}
         self.reserved = {}  # symbol -> money of a placed buy without a result; not part of the state
-        self.confirm = confirm
-        if not confirm and s.get("taken"):  # a live run after alert: what was taken is in the holdings already
+        self.confirm, self.broker = confirm, broker
+        self.fed = confirm or broker  # nothing fills by itself
+        self.selling = dict(s.get("selling", {}))  # broker only: symbol -> why, of the sell signals not yet done
+        if not self.fed and s.get("taken"):  # a live run after alert: what was taken is in the holdings already
             self.kept["counted"] = sorted(set(self.kept.get("counted", [])) | set(s["taken"]))
-        if confirm:
+        if self.fed:
             self.base = s.get("base") or {
                 "cash": self.cash, "funded": self.funded, "peak": self.peak, "equity": self.equity_prev,
                 "positions": {k: dict(p) for k, p in self.positions.items()}, "last_date": self.last_date,
@@ -150,7 +153,11 @@ class Book:
                "pending": self.pending, "last_close": self.last_close, "equity": self.equity_prev,
                "k": self.k, "last_date": self.last_date, **self.kept}
         if self.confirm:
-            out.update(confirm=True, funded=self.funded, base=self.base, log=self.log, taken=self.taken,
+            out["confirm"] = True
+        if self.broker:
+            out.update(broker=True, selling=self.selling)
+        if self.fed:
+            out.update(funded=self.funded, base=self.base, log=self.log, taken=self.taken,
                        refused=self.refused,
                        applied={**self.kept.get("applied", {}), **{k: t["qty"] for k, t in self.taken.items()}})
         return out
@@ -158,7 +165,7 @@ class Book:
     def restart_peak(self):
         """The client resumed a halted book: the loss limit is measured from here."""
         self.halted, self.peak = False, self.equity_prev
-        if self.confirm:
+        if self.fed:
             self.log.append({"restart": True})
 
     def _place(self, row):
@@ -288,7 +295,7 @@ class Book:
         self.low_balance = []
         fills, trades, events = [], [], []
         still = []
-        for o in [] if self.confirm else self.pending:  # with confirmations an unanswered order just ends
+        for o in [] if self.fed else self.pending:  # with confirmations an unanswered order just ends
             sym = o["sym"]
             r = bars.get(sym)
             if r is None:
@@ -342,7 +349,7 @@ class Book:
             if s in bars:
                 self.last_close[s] = float(bars[s]["close"])
         equity = self.equity()
-        if self.confirm:
+        if self.fed:
             tracked = set(self.base["positions"]) | {t["sym"] for t in self.taken.values()}
             self.log.append({"day": d, "k": self.k, "c": {s: self.last_close[s] for s in sorted(tracked) if s in self.last_close}})
         day_change = equity / self.equity_prev - 1 if self.equity_prev else 0.0
@@ -356,7 +363,9 @@ class Book:
                 self.pending = self.kill_orders()
                 events.append(f"{text}; all shares are now on the sell list")
         self.equity_prev = equity
-        if self.confirm and self.halted and not quiet:  # shown again every trading day until reported sold
+        if quiet:
+            self.selling = {}  # what Stop silenced does not come back
+        if self.fed and self.halted and not quiet:  # shown again every trading day until reported sold
             self.pending = self.kill_orders()
         if self.halted or quiet:
             return fills, trades, events
@@ -364,6 +373,12 @@ class Book:
         if block_buys:
             events.append(f"Daily loss limit hit ({day_change * 100:.1f}%): no new buys today")
         waiting = {o["sym"] for o in self.pending}
+        if self.broker:  # a sell that did not fill is signalled again, whatever the rule says today
+            self.selling = {s: why for s, why in self.selling.items() if s in self.positions}
+            for s, why in self.selling.items():
+                if s not in waiting:
+                    self.pending.append({"sym": s, "side": "SELL", "why": why})
+                    waiting.add(s)
         n_open = len(self.positions) + sum(1 for o in self.pending if o["side"] == "BUY")
         n_open += len(set(self.reserved) - set(self.positions))
         held_money = sum(self.reserved.values())
@@ -389,4 +404,6 @@ class Book:
                 n_open += 1
             elif side == "SELL" and s in self.positions:
                 self.pending.append({"sym": s, "side": "SELL", "why": why})
+                if self.broker:
+                    self.selling[s] = why
         return fills, trades, events

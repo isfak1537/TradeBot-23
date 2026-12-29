@@ -3,6 +3,7 @@
 Only the kind `report` holds amounts, and it never goes to a phone."""
 import sys
 from datetime import time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from core import signals
 
@@ -10,9 +11,12 @@ DHAKA = timezone(timedelta(hours=6))  # for a market without an opening time
 
 
 def local_time(cfg, now):
-    """`now` in the market's zone: UTC for a market that trades round the clock, else that of `opens`, else Dhaka."""
+    """`now` in the market's zone: UTC for a market that trades round the clock, else the named `zone` (with its summer
+    time), else that of `opens`, else Dhaka."""
     if cfg.get("round_the_clock"):
         return now.astimezone(timezone.utc)
+    if cfg.get("zone"):
+        return now.astimezone(ZoneInfo(cfg["zone"]))
     opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
     return now.astimezone(opens.tzinfo if opens else DHAKA)
 
@@ -84,6 +88,19 @@ class Outbox:
     def broker_mismatch(self, symbols):
         self.add("warning", "সতর্কতা", f"Broker আর bot-এর হিসাবে এই শেয়ার মিলছে না: {', '.join(symbols)}। "
                  "Bot কোনো order পাঠাচ্ছে না। দলনেতাকে জানান।")
+
+    def broker_unreadable(self):
+        self.add("warning", "সতর্কতা", "Broker থেকে তথ্য পড়া যাচ্ছে না। Bot কোনো order পাঠাচ্ছে না; খোলা order পূরণ হতে পারে। "
+                 "দলনেতাকে জানান।")
+
+    def cancel_failed(self):
+        self.add("warning", "সতর্কতা", "Broker-এ order বাতিল করা যায়নি। Broker-এ দেখুন।")
+
+    def not_connected(self):
+        self.add("warning", "সতর্কতা", "Broker-এর সাথে সংযোগ নেই (not connected)। Bot কিছু করছে না। দলনেতাকে জানান।")
+
+    def fill_refused(self, symbol):
+        self.add("warning", "সতর্কতা", f"Broker-এর একটি fill হিসাবে নেওয়া যায়নি: {symbol}। দলনেতাকে জানান।")
 
     def sell_rejected(self, symbol):
         self.add("warning", "সতর্কতা", f"Broker এই শেয়ার বেচার order নেয়নি: {symbol}। শেয়ার এখনো হাতে আছে। দলনেতাকে জানান।")

@@ -200,7 +200,6 @@ class TestSending(Base):
             self.rec.add_paper_day("dse", self.h, d, 100000)
         self.rec.set_capital_limit("dse", 5000)
         self.book("real", cash=5000.0)
-        self.broker.is_paper = False
         return {"client_approved": True, "paper_days_required": 3, "legal_ok": legal}
 
     def test_live_only_after_the_gate_allows_it(self):
@@ -210,6 +209,13 @@ class TestSending(Base):
         self.assertEqual(self.broker.sent, [])
         self.execute(plugin=tc.FakeLive(self.cfg), appr=dict(appr, legal_ok=True))
         self.assertEqual(self.broker.sent, [key])
+
+    def test_a_real_money_broker_gets_nothing_even_when_the_gate_allows_live(self):
+        self.add(mode="live")
+        appr = self.live()
+        self.broker.is_paper = False
+        self.assertIn("is_paper", self.execute(plugin=tc.FakeLive(self.cfg), appr=appr))
+        self.assertEqual((self.broker.sent, self.broker.calls), ([], []))
 
     def test_in_live_the_current_limit_counts(self):
         key = self.add(mode="live", available=4000.0, qty=39)
@@ -660,7 +666,7 @@ class TestTwoAtOnce(Base):
         self.execute()
         other = records.Records(testdb.as_user("tradebot_bot"))
         self.addCleanup(other.close)
-        self.assertTrue(other.try_lock_executor("dse"))
+        self.assertTrue(other.lock_market("dse"))
 
 
 class TestRights(Base):
@@ -671,6 +677,18 @@ class TestRights(Base):
                                 ("tradebot_bot", "DELETE FROM tradebot.broker_blocks")]:
             with testdb.connect(testdb.as_user(user)) as conn, self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
+
+
+class BrokerLive(tc.FakeLive):
+    """A market with a broker whose live checks pass. The broker itself is a fake, so fake money."""
+    has_broker = True
+
+    def broker(self):
+        return br.FakeBroker(cash=5000.0)
+
+    def session(self, day):
+        opens = datetime.fromisoformat(f"{day}T04:00:00+00:00")
+        return opens, opens + timedelta(hours=5)
 
 
 class TestLiveReport(tc.DBBase):
@@ -685,7 +703,8 @@ class TestLiveReport(tc.DBBase):
         self.rec.set_capital_limit("dse", 5000)
         appr = {"client_approved": True, "paper_days_required": 3, "legal_ok": True}
         with contextlib.redirect_stdout(io.StringIO()):
-            text = daily.run(self.cfg, appr, tc.FakeLive(self.cfg), self.st, self.h, self.rec, today="2026-12-14")
+            plugin = BrokerLive(self.cfg)
+            text = daily.run(self.cfg, appr, plugin, self.st, self.h, self.rec, today="2026-12-14")
         self.assertIn("mode LIVE", text)
         self.assertIn("The bot sends these orders itself", text)
         self.assertNotIn("Simulated", text)

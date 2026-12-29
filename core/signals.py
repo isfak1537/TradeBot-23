@@ -38,7 +38,8 @@ def _up(x):
 
 def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="waiting"):
     """Rows for the orders and low balance suggestions that the book holds after the close of signal_date."""
-    day = trade_date(cfg, signal_date, now)
+    # A market with a broker has its own calendar, with its holidays.
+    day = book.plugin.trade_date(signal_date, now) if book.broker else trade_date(cfg, signal_date, now)
     fee = cfg["fee"]
     mark = "paper-" if mode == "paper" else ""
     # In paper, what is left for the waiting buys; money from sales not yet filled is not counted.
@@ -50,7 +51,7 @@ def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="wai
                 "suggested_qty": qty, "last_close": close, "low_balance": low,
                 "available": None if available is None else _down(available),
                 "one_share_cost": None if cost is None else _up(cost), "state": state,
-                "news_result": "buy" if side == "BUY" else "sell", "needs_confirm": mode == "alert" or book.confirm,
+                "news_result": "buy" if side == "BUY" else "sell", "needs_confirm": not book.broker and (mode == "alert" or book.confirm),
                 "reason": why, "news_reason": None, "news_checked": False}
 
     out = []
