@@ -1216,6 +1216,26 @@ void main() {
       expect(await s.tokens.read(), goodToken);
     });
 
+    testWidgets('a failed Stop shows its error under the Stop button, above the password field, when another market is halted', (t) async {
+      final s = await start(t, tweak: (s) => s.markets = [market('dse', halted: true), market('us', mode: 'alert')]);
+      await tap(t, key('stop-button'));
+      s.server.offline = true;
+      await tap(t, key('stop-confirm'));
+      expect(key('stop-error'), findsOneWidget);
+      expect(find.text(Words.noConnection), findsOneWidget);
+      expect(t.getTopLeft(key('stop-error')).dy, lessThan(t.getTopLeft(key('resume-password')).dy));
+    });
+
+    testWidgets('a failed resume still shows its error under the password field, when another market is running', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', halted: true), market('us', mode: 'alert')]);
+      await tap(t, key('stop-button'));
+      await t.enterText(key('resume-password'), 'wrong-password-123');
+      await tap(t, key('resume-button'));
+      expect(key('stop-error'), findsOneWidget);
+      expect(find.text(Words.wrongPassword), findsOneWidget);
+      expect(t.getTopLeft(key('stop-error')).dy, greaterThan(t.getTopLeft(key('resume-password')).dy));
+    });
+
     testWidgets('the undo button goes away by itself when the 30 seconds pass', (t) async {
       var clock = DateTime(2026, 12, 28, 9);
       await start(t, now: () => clock);

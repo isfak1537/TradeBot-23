@@ -26,6 +26,7 @@ class _StopScreenState extends State<StopScreen> {
   Timer? _undoTimer;
   bool _busy = false;
   String? _error;
+  bool _errorFromStop = false; // a failed Stop shows under the Stop button, a failed resume or undo under the password field
 
   @override
   void dispose() {
@@ -35,7 +36,7 @@ class _StopScreenState extends State<StopScreen> {
   }
 
   /// Runs one action, then loads the screen again. Only one action at a time.
-  Future<void> _act(Future<void> Function(ApiClient api) action, Future<void> Function() reload) async {
+  Future<void> _act(Future<void> Function(ApiClient api) action, Future<void> Function() reload, {bool fromStop = false}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -46,7 +47,12 @@ class _StopScreenState extends State<StopScreen> {
       await action(api);
       return true;
     }, (problem) {
-      if (mounted) setState(() => _error = ProblemBox.text(problem));
+      if (mounted) {
+        setState(() {
+          _error = ProblemBox.text(problem);
+          _errorFromStop = fromStop;
+        });
+      }
     });
     if (!mounted) return;
     setState(() => _busy = false);
@@ -91,7 +97,7 @@ class _StopScreenState extends State<StopScreen> {
     return [
       if (haltedMarkets.isNotEmpty) ..._haltedView(haltedMarkets, halted),
       if (stopped.isNotEmpty) ..._stoppedView(stopped, undoOpen, reload),
-      if (running.isNotEmpty) ..._ask(reload, showError: !needsPassword),
+      if (running.isNotEmpty) ..._ask(reload),
       if (needsPassword) ..._resumeForm([...stopped, ...haltedMarkets], reload),
     ];
   }
@@ -106,11 +112,11 @@ class _StopScreenState extends State<StopScreen> {
     });
   }
 
-  List<Widget> _ask(Future<void> Function() reload, {required bool showError}) => [
+  List<Widget> _ask(Future<void> Function() reload) => [
         const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 14), child: Text(Words.askStopTitle, key: Key('stop-ask'), style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800))),
         const _Point(Words.noNewOrders, Words.waitingOrdersCancelled),
         const _Point(Words.sharesStayYours, Words.botSellsNothing),
-        if (showError && _error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('stop-error'), style: const TextStyle(fontSize: 17, color: Palette.danger))),
+        if (_error != null && _errorFromStop) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('stop-error'), style: const TextStyle(fontSize: 17, color: Palette.danger))),
         const SizedBox(height: 16),
         FilledButton(
           key: const Key('stop-confirm'),
@@ -123,7 +129,7 @@ class _StopScreenState extends State<StopScreen> {
                       _undoUntil = DateTime.tryParse(r.undoUntil!);
                       if (_undoUntil != null) _watchUndo(_undoUntil!);
                     }
-                  }, reload),
+                  }, reload, fromStop: true),
           child: Text(_busy ? '…' : Words.doStop),
         ),
       ];
@@ -183,7 +189,7 @@ class _StopScreenState extends State<StopScreen> {
           style: const TextStyle(fontSize: 22),
           decoration: InputDecoration(filled: true, fillColor: Palette.white, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none)),
         ),
-        if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, key: const Key('stop-error'), style: const TextStyle(fontSize: 17, color: Palette.danger))),
+        if (_error != null && !_errorFromStop) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, key: const Key('stop-error'), style: const TextStyle(fontSize: 17, color: Palette.danger))),
         const SizedBox(height: 16),
         FilledButton(
           key: const Key('resume-button'),
@@ -191,7 +197,10 @@ class _StopScreenState extends State<StopScreen> {
               ? null
               : () {
                   if (_password.text.isEmpty) {
-                    setState(() => _error = Words.enterPassword);
+                    setState(() {
+                      _error = Words.enterPassword;
+                      _errorFromStop = false;
+                    });
                     return;
                   }
                   final password = _password.text;
