@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'format.dart';
 import 'links.dart';
 import 'models.dart';
 import 'screens/stop_screen.dart';
@@ -127,7 +128,12 @@ class StopButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TextButton(
         key: const Key('stop-button'),
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const StopScreen())),
+        onPressed: () async {
+          final session = SessionScope.of(context);
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const StopScreen()));
+          // Stop cancels waiting orders: the tab underneath must ask the server again, not show them.
+          session.resumes.value++;
+        },
         style: TextButton.styleFrom(foregroundColor: Palette.danger, textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         child: const Text(Words.stopButton),
       );
@@ -265,5 +271,40 @@ class NewsTile extends StatelessWidget {
         SourceLink(item.url),
       ]),
     );
+  }
+}
+
+/// When the bot last ran, and a warning for a run that failed, so old data never looks new (docs/API.md).
+/// The oldest run is shown, so a stale market never hides behind a fresh one.
+class RunInfo extends StatelessWidget {
+  const RunInfo({super.key, required this.markets});
+
+  final List<MarketHome> markets;
+
+  @override
+  Widget build(BuildContext context) {
+    // The oldest run is shown, so a stale market never hides behind a fresh one.
+    final times = [for (final m in markets) DateTime.parse(m.lastRun.finishedAt)]..sort();
+    final failed = markets.where((m) => !m.lastRun.ok).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (times.isNotEmpty)
+        Padding(
+          key: const Key('last-run'),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Text('${Words.lastRun}: ${dhakaTime(times.first.toIso8601String())}', style: const TextStyle(fontSize: 16, color: Palette.muted)),
+        ),
+      if (failed.isNotEmpty)
+        Container(
+          key: const Key('last-run-failed'),
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: Palette.danger, width: 2)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text(Words.lastRunFailed, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.danger, fontSize: 17)),
+            for (final m in failed) Text('${Words.marketName(m.market)}: ${m.lastRun.message}'),
+          ]),
+        ),
+    ]);
   }
 }

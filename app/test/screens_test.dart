@@ -14,14 +14,14 @@ const idSell = 'dse-2026-12-29-DEMOC-SELL';
 const idBlock = 'dse-2026-12-29-DEMOD-BUY';
 const idBot = 'us-2026-12-29-DEMOL-BUY';
 
-Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak, LinkOpener? opener}) async {
+Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak, LinkOpener? opener, DateTime Function()? now}) async {
   t.view.physicalSize = const Size(390, 844);
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   final s = setup(token: token);
   tweak?.call(s.server);
-  await t.pumpWidget(TradeBotApp(api: s.api, now: () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true));
+  await t.pumpWidget(TradeBotApp(api: s.api, now: now ?? () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true));
   await t.pumpAndSettle();
   return S(s.server, s.tokens);
 }
@@ -1150,6 +1150,123 @@ void main() {
       await t.tap(key('capital-save'), warnIfMissed: false);
       await t.pumpAndSettle(const Duration(seconds: 1));
       expect(s.server.calls('POST', '/v1/capital-limit').length, 1);
+    });
+  });
+
+  group('review of PR 18', () {
+    testWidgets('Stop is still offered when one market is halted and another is running, and it stops all', (t) async {
+      final s = await start(t, tweak: (s) => s.markets = [market('dse', halted: true), market('us', mode: 'alert')]);
+      await tap(t, key('stop-button'));
+      expect(key('halted-title'), findsOneWidget);
+      expect(key('stop-ask'), findsOneWidget);
+      await tap(t, key('stop-confirm'));
+      expect(s.server.calls('POST', '/v1/stop').single.json, {'market': 'all'});
+      expect(key('stopped-title'), findsOneWidget);
+      expect(key('halted-title'), findsOneWidget);
+      expect(key('resume-button'), findsOneWidget);
+    });
+
+    testWidgets('a market that is both stopped and halted is listed once and resumed once, with no undo', (t) async {
+      final s = await start(t, tweak: (s) => s.markets = [market('dse', stopped: true, halted: true)]);
+      await tap(t, key('stop-button'));
+      expect(key('halted-dse'), findsOneWidget);
+      expect(key('undo-stop'), findsNothing);
+      await t.enterText(key('resume-password'), goodPassword);
+      await tap(t, key('resume-button'));
+      expect(s.server.calls('POST', '/v1/resume').length, 1);
+    });
+
+    testWidgets('an undo is refused with 422 after the time: the app says the time is over, the login stays', (t) async {
+      final s = await start(t);
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      s.server.undoOpen = false;
+      await tap(t, key('undo-stop'));
+      expect(find.text(Words.undoTooLate), findsOneWidget);
+      expect(await s.tokens.read(), goodToken);
+    });
+
+    testWidgets('the undo button goes away by itself when the 30 seconds pass', (t) async {
+      var clock = DateTime(2026, 12, 28, 9);
+      await start(t, now: () => clock);
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      expect(key('undo-stop'), findsOneWidget);
+      clock = DateTime(2026, 12, 28, 9, 0, 31);
+      await t.pump(const Duration(seconds: 31));
+      expect(key('undo-stop'), findsNothing);
+    });
+
+    testWidgets('the halted view says the money is fake in paper mode, and not in other modes', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', halted: true)]);
+      await tap(t, key('stop-button'));
+      expect(key('paper-banner'), findsOneWidget);
+    });
+
+    testWidgets('no fake-money banner on the halted view of a market that is not in paper mode', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('us', mode: 'alert', halted: true)]);
+      await tap(t, key('stop-button'));
+      expect(key('halted-us'), findsOneWidget);
+      expect(key('paper-banner'), findsNothing);
+    });
+
+    testWidgets('Today loads again when the Stop screen closes: cancelled orders are no longer waiting', (t) async {
+      final s = await start(t);
+      expect(find.text('DEMOA'), findsOneWidget);
+      final before = s.server.calls('GET', '/v1/orders').length;
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      await tap(t, find.byIcon(Icons.chevron_left));
+      expect(s.server.calls('GET', '/v1/orders').length, greaterThan(before));
+      expect(find.text('DEMOA'), findsNothing);
+    });
+
+    testWidgets('Shares shows when the bot last ran, and a failed run', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', ok: false), market('us', mode: 'alert')]);
+      await tap(t, key('tab-shares'));
+      expect(key('last-run'), findsOneWidget);
+      expect(key('last-run-failed'), findsOneWidget);
+    });
+
+    testWidgets('Share shows when the bot last ran, and calls last_close the last closing price, not the price now', (t) async {
+      await start(t);
+      await tap(t, key('tab-shares'));
+      await tap(t, key('share-dse-DEMOF'));
+      expect(key('last-run'), findsOneWidget);
+      expect(find.text(Words.priceNow), findsNothing);
+      expect(find.text(Words.lastClosePrice), findsOneWidget);
+    });
+
+    testWidgets('Share shows the failed-run warning of its market', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', ok: false), market('us', mode: 'alert')]);
+      await tap(t, key('tab-shares'));
+      await tap(t, key('share-dse-DEMOF'));
+      expect(key('last-run-failed'), findsOneWidget);
+    });
+
+    testWidgets('Result shows when the bot last ran, and the failed run of the chosen market only', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', ok: false), market('us', mode: 'alert')]);
+      await tap(t, key('tab-result'));
+      expect(key('last-run'), findsOneWidget);
+      expect(key('last-run-failed'), findsOneWidget);
+      await tap(t, key('market-us'));
+      expect(key('last-run'), findsOneWidget);
+      expect(key('last-run-failed'), findsNothing);
+    });
+
+    testWidgets('Safety shows the new capital limit even when the reply to the change was lost', (t) async {
+      final s = await start(t, tweak: (s) => s.loseCapitalReply = true);
+      await tap(t, key('tab-safety'));
+      await tap(t, key('change-capital'));
+      await t.enterText(key('capital-field'), '7500');
+      await t.enterText(key('capital-password'), goodPassword);
+      await tap(t, key('capital-review'));
+      await tap(t, key('capital-save'));
+      expect(find.text(Words.noConnection), findsWidgets);
+      final before = s.server.calls('GET', '/v1/safety').length;
+      await tap(t, find.byIcon(Icons.chevron_left));
+      expect(s.server.calls('GET', '/v1/safety').length, greaterThan(before));
+      expect(t.widget<Text>(key('capital-now')).data, '৳7,500');
     });
   });
 

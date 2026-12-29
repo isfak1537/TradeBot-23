@@ -23,6 +23,7 @@ class ResultScreen extends StatelessWidget {
                   final up = r.changePct >= 0;
                   return ScrollPage(children: [
                     if (market.paper) const PaperBanner(),
+                    RunInfo(markets: [market]),
                     Container(
                       key: const Key('strategy-verdict'),
                       padding: const EdgeInsets.all(16),

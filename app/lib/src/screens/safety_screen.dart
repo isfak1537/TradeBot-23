@@ -63,8 +63,9 @@ class SafetyScreen extends StatelessWidget {
                       OutlinedButton(
                         key: const Key('change-capital'),
                         onPressed: () async {
-                          final changed = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(builder: (_) => CapitalLimitScreen(safety: s, paper: market.paper)));
-                          if (changed == true) await reload();
+                          await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(builder: (_) => CapitalLimitScreen(safety: s, paper: market.paper)));
+                          // Also when the reply was lost: the change may have been made, so ask the server again.
+                          await reload();
                         },
                         child: const Text(Words.changeCapital),
                       ),

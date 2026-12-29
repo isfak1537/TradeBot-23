@@ -37,6 +37,7 @@ class _Body extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ScrollPage(children: [
         if (markets.any((m) => m.paper)) const PaperBanner(),
+        RunInfo(markets: markets),
         for (final m in markets) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
@@ -51,16 +52,16 @@ class _Body extends StatelessWidget {
           ),
           if (!positions.any((p) => p.market == m.market))
             Padding(key: Key('no-shares-${m.market}'), padding: const EdgeInsets.all(8), child: const Text(Words.noShares)),
-          for (final p in positions.where((p) => p.market == m.market)) _Row(position: p, paper: m.paper),
+          for (final p in positions.where((p) => p.market == m.market)) _Row(position: p, market: m),
         ],
       ]);
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.position, required this.paper});
+  const _Row({required this.position, required this.market});
 
   final Position position;
-  final bool paper;
+  final MarketHome market;
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +73,7 @@ class _Row extends StatelessWidget {
       child: InkWell(
         key: Key('share-${p.market}-${p.symbol}'),
         borderRadius: BorderRadius.circular(16),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ShareScreen(position: p, paper: paper))),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ShareScreen(position: p, market: market))),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(children: [

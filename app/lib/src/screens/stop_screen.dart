@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -21,17 +23,19 @@ class StopScreen extends StatefulWidget {
 class _StopScreenState extends State<StopScreen> {
   final _password = TextEditingController();
   DateTime? _undoUntil;
+  Timer? _undoTimer;
   bool _busy = false;
   String? _error;
 
   @override
   void dispose() {
+    _undoTimer?.cancel();
     _password.dispose();
     super.dispose();
   }
 
   /// Runs one action, then loads the screen again. Only one action at a time.
-  Future<void> _act(Future<void> Function(ApiClient api) action, Future<void> Function() reload, {String? tooLate}) async {
+  Future<void> _act(Future<void> Function(ApiClient api) action, Future<void> Function() reload) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -42,7 +46,7 @@ class _StopScreenState extends State<StopScreen> {
       await action(api);
       return true;
     }, (problem) {
-      if (mounted) setState(() => _error = tooLate != null && problem == Problem.wrongPassword ? tooLate : ProblemBox.text(problem));
+      if (mounted) setState(() => _error = ProblemBox.text(problem));
     });
     if (!mounted) return;
     setState(() => _busy = false);
@@ -76,23 +80,37 @@ class _StopScreenState extends State<StopScreen> {
         ),
       );
 
+  /// Three kinds of market, each once: running (Stop is offered), stopped by the client (30 second undo, then the
+  /// password) and halted by the loss limit (password only). A market that is both stopped and halted counts as halted.
   List<Widget> _content(BuildContext context, List<MarketHome> markets, Map<String, Safety> halted, Future<void> Function() reload) {
-    final stopped = markets.where((m) => m.stopped).toList();
     final haltedMarkets = markets.where((m) => m.halted).toList();
+    final stopped = markets.where((m) => m.stopped && !m.halted).toList();
+    final running = markets.where((m) => !m.stopped && !m.halted).toList();
     final undoOpen = _undoUntil != null && SessionScope.of(context).now().isBefore(_undoUntil!);
-    if (stopped.isEmpty && haltedMarkets.isEmpty) return _ask(reload);
+    final needsPassword = stopped.isNotEmpty || haltedMarkets.isNotEmpty;
     return [
       if (haltedMarkets.isNotEmpty) ..._haltedView(haltedMarkets, halted),
       if (stopped.isNotEmpty) ..._stoppedView(stopped, undoOpen, reload),
-      ..._resumeForm([...stopped, ...haltedMarkets], reload),
+      if (running.isNotEmpty) ..._ask(reload, showError: !needsPassword),
+      if (needsPassword) ..._resumeForm([...stopped, ...haltedMarkets], reload),
     ];
   }
 
-  List<Widget> _ask(Future<void> Function() reload) => [
+  /// The undo button must go away by itself when the 30 seconds pass, not only on the next load.
+  void _watchUndo(DateTime until) {
+    _undoTimer?.cancel();
+    final wait = until.difference(SessionScope.of(context).now());
+    if (wait <= Duration.zero) return;
+    _undoTimer = Timer(wait, () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  List<Widget> _ask(Future<void> Function() reload, {required bool showError}) => [
         const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 14), child: Text(Words.askStopTitle, key: Key('stop-ask'), style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800))),
         const _Point(Words.noNewOrders, Words.waitingOrdersCancelled),
         const _Point(Words.sharesStayYours, Words.botSellsNothing),
-        if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('stop-error'), style: const TextStyle(fontSize: 17, color: Palette.danger))),
+        if (showError && _error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('stop-error'), style: const TextStyle(fontSize: 17, color: Palette.danger))),
         const SizedBox(height: 16),
         FilledButton(
           key: const Key('stop-confirm'),
@@ -101,7 +119,10 @@ class _StopScreenState extends State<StopScreen> {
               ? null
               : () => _act((api) async {
                     final r = await api.stop('all');
-                    if (r.undoUntil != null) _undoUntil = DateTime.tryParse(r.undoUntil!);
+                    if (r.undoUntil != null) {
+                      _undoUntil = DateTime.tryParse(r.undoUntil!);
+                      if (_undoUntil != null) _watchUndo(_undoUntil!);
+                    }
                   }, reload),
           child: Text(_busy ? '…' : Words.doStop),
         ),
@@ -122,7 +143,7 @@ class _StopScreenState extends State<StopScreen> {
                       for (final m in stopped) {
                         await api.resume(m.market);
                       }
-                    }, reload, tooLate: Words.undoTooLate),
+                    }, reload),
             child: const Text(Words.undoStop),
           ),
         ],
@@ -130,6 +151,7 @@ class _StopScreenState extends State<StopScreen> {
 
   List<Widget> _haltedView(List<MarketHome> halted, Map<String, Safety> safety) => [
         const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 14), child: Text(Words.haltedTitle, key: Key('halted-title'), style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Palette.danger))),
+        if (halted.any((m) => m.paper)) const PaperBanner(),
         for (final m in halted)
           Container(
             key: Key('halted-${m.market}'),

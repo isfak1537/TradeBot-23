@@ -9,10 +9,10 @@ import '../widgets.dart';
 
 /// One share the client holds, and its news.
 class ShareScreen extends StatelessWidget {
-  const ShareScreen({super.key, required this.position, required this.paper});
+  const ShareScreen({super.key, required this.position, required this.market});
 
   final Position position;
-  final bool paper;
+  final MarketHome market;
 
   @override
   Widget build(BuildContext context) {
@@ -23,12 +23,13 @@ class ShareScreen extends StatelessWidget {
         child: ScrollPage(children: [
           BackLabel(Words.tabShares),
           Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(p.symbol, style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w800))),
-          if (paper) const PaperBanner(),
+          if (market.paper) const PaperBanner(),
+          RunInfo(markets: [market]),
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(20)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _Line(Words.priceNow, moneyExact(p.currency, p.lastClose)),
+              _Line(Words.lastClosePrice, moneyExact(p.currency, p.lastClose)),
               _Line(Words.boughtPrice, moneyExact(p.currency, p.avgPrice)),
               _Line(Words.youHold, '${p.qty}${Words.countUnit}'),
               _Line(Words.boughtOn, Words.dayMonth(DateTime.parse(p.boughtOn))),

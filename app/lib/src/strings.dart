@@ -154,6 +154,7 @@ class Words {
   static const profitLabel = 'লাভ বা লোকসান';
   static const beforeFees = 'fee কাটার আগে।';
   static const priceNow = 'এখনকার দাম';
+  static const lastClosePrice = 'শেষ বন্ধের দাম';
   static const boughtPrice = 'কেনা দাম';
   static const boughtOn = 'কেনা হয়েছে';
   static const youHold = 'হাতে আছে';

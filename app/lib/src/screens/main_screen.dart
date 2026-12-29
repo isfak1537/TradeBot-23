@@ -113,7 +113,7 @@ class _MainScreenState extends State<MainScreen> {
             style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, height: 1.2)),
       ),
       if (markets.any((m) => m.paper)) const PaperBanner(),
-      _LastRun(markets: markets),
+      RunInfo(markets: markets),
       if (answerable.isNotEmpty) _OrderList(orders: answerable, onTap: _open),
       if (low.isNotEmpty) ...[
         for (final o in low) _LowBalanceCard(order: o, onTap: () => _open(o)),
@@ -131,39 +131,6 @@ class _MainScreenState extends State<MainScreen> {
       const SizedBox(height: 16),
       for (final m in markets) _MarketRow(market: m),
     ];
-  }
-}
-
-class _LastRun extends StatelessWidget {
-  const _LastRun({required this.markets});
-
-  final List<MarketHome> markets;
-
-  @override
-  Widget build(BuildContext context) {
-    // The oldest run is shown, so a stale market never hides behind a fresh one.
-    final times = [for (final m in markets) DateTime.parse(m.lastRun.finishedAt)]..sort();
-    final failed = markets.where((m) => !m.lastRun.ok).toList();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (times.isNotEmpty)
-        Padding(
-          key: const Key('last-run'),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-          child: Text('${Words.lastRun}: ${dhakaTime(times.first.toIso8601String())}', style: const TextStyle(fontSize: 16, color: Palette.muted)),
-        ),
-      if (failed.isNotEmpty)
-        Container(
-          key: const Key('last-run-failed'),
-          width: double.infinity,
-          margin: const EdgeInsets.only(top: 8),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: Palette.danger, width: 2)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text(Words.lastRunFailed, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.danger, fontSize: 17)),
-            for (final m in failed) Text('${Words.marketName(m.market)}: ${m.lastRun.message}'),
-          ]),
-        ),
-    ]);
   }
 }
 

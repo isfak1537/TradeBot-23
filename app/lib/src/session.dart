@@ -43,11 +43,12 @@ class SessionScope extends InheritedWidget {
 }
 
 /// What a screen shows when a call fails. LoginExpired is handled by the caller (it leaves the screen).
-enum Problem { noConnection, notAllowed, notFound, wrongPassword, tooManyAttempts, server }
+enum Problem { noConnection, notAllowed, notFound, wrongPassword, undoOver, tooManyAttempts, server }
 
 Problem problemOf(Object error) {
   if (error is NoConnection) return Problem.noConnection;
   if (error is WrongPassword) return Problem.wrongPassword;
+  if (error is UndoTimeOver) return Problem.undoOver;
   if (error is TooManyAttempts) return Problem.tooManyAttempts;
   if (error is ApiProblem) {
     if (error.code == 'not_allowed') return Problem.notAllowed;

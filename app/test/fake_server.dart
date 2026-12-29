@@ -159,6 +159,7 @@ class FakeServer {
   Duration? slowConfirm;
   String undoUntil = '2026-12-28T09:00:30'; // the app's test clock is 2026-12-28 09:00
   bool undoOpen = true;
+  bool loseCapitalReply = false;
 
   List<Map<String, dynamic>> markets = [market('dse', waiting: 2), market('us', mode: 'alert')];
   List<Map<String, dynamic>> orders = [
@@ -252,8 +253,9 @@ class FakeServer {
     if (r.method == 'POST' && path == '/v1/resume') {
       final body = jsonDecode(r.body) as Map<String, dynamic>;
       final password = body['password'];
-      final allowed = password == null ? undoOpen : password == goodPassword;
-      if (!allowed) return _error(401, 'unauthorized', 'Login required or token no longer valid');
+      // Like the real server (server/app.py): after the undo time, a resume without a password is 422, a wrong password is 401.
+      if (password == null && !undoOpen) return _error(422, 'invalid', 'A field is missing or wrong: password');
+      if (password != null && password != goodPassword) return _error(401, 'unauthorized', 'Login required or token no longer valid');
       final m = markets.firstWhere((m) => m['market'] == body['market']);
       m['stopped'] = false;
       m['halted'] = false;
@@ -268,6 +270,7 @@ class FakeServer {
       if (body['password'] != goodPassword) return _error(401, 'unauthorized', 'Login required or token no longer valid');
       if (body['max_capital'] is! num || (body['max_capital'] as num) <= 0) return _error(422, 'invalid', 'A field is missing or wrong');
       safeties[body['market']]!['max_capital'] = (body['max_capital'] as num).toDouble();
+      if (loseCapitalReply) throw http.ClientException('reply lost'); // the change was made, the answer never arrived
       return _json({'market': body['market'], 'currency': safeties[body['market']]!['currency'], 'max_capital': (body['max_capital'] as num).toDouble(), 'changed_at': '2026-12-28T09:00:00+06:00'});
     }
     if (r.method == 'GET' && path == '/v1/news') {

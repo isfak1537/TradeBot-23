@@ -224,7 +224,8 @@ void main() {
       final s = setup(token: goodToken);
       await s.api.resume('dse');
       s.server.undoOpen = false;
-      await expectLater(s.api.resume('dse'), throwsA(isA<WrongPassword>()));
+      // The real server answers 422 here (server/app.py), not 401: told apart from a wrong password.
+      await expectLater(s.api.resume('dse'), throwsA(isA<UndoTimeOver>()));
       expect(await s.tokens.read(), goodToken);
     });
 

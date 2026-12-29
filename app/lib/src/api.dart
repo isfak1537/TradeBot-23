@@ -25,6 +25,13 @@ class LoginExpired extends ApiException {
   String toString() => 'LoginExpired';
 }
 
+/// The 30 second undo is over: a resume without a password is refused with 422 `invalid`.
+class UndoTimeOver extends ApiException {
+  const UndoTimeOver();
+  @override
+  String toString() => 'UndoTimeOver';
+}
+
 /// Wrong name or password at login (401).
 class WrongLogin extends ApiException {
   const WrongLogin();
@@ -194,7 +201,14 @@ class ApiClient {
 
   /// Without a password this is the 30 second undo. With one it is a resume.
   Future<void> resume(String market, {String? password}) async {
-    final json = await _send('POST', ['v1', 'resume'], body: {'market': market, 'password': ?password}, passwordCall: true);
+    final Map<String, dynamic> json;
+    try {
+      json = await _send('POST', ['v1', 'resume'], body: {'market': market, 'password': ?password}, passwordCall: true);
+    } on ApiProblem catch (e) {
+      // After the 30 seconds the server asks for the password: a resume without one is 422 `invalid` (not 401).
+      if (password == null && e.status == 422) throw const UndoTimeOver();
+      rethrow;
+    }
     _read(200, () => json['market'] as String);
   }
 
