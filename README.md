@@ -49,12 +49,13 @@ Otherwise the bot falls back to alert if its four checks pass, or to paper, and 
 
 ## Server (for the app)
 
-A FastAPI server is the only door the mobile app uses. Its paths are in `docs/API.md`. For now it serves invented data
-(`TRADEBOT_DATA=fake`); the real database comes in task P5.
+A FastAPI server is the only door the mobile app uses. Its paths are in `docs/API.md`. With `TRADEBOT_DATA=fake` it serves
+invented data. With `TRADEBOT_DATA=real` it reads and answers from the bot's PostgreSQL database (`docs/DATABASE_SETUP.md`).
 
 Settings come from the environment (names are in `.env.example`; never put a value in git):
 
-- `TRADEBOT_DATA`: `fake` for now. Without it the server refuses to start.
+- `TRADEBOT_DATA`: `fake` or `real`. Without it the server refuses to start.
+- `API_DATABASE_URL`: only for `real`. The PostgreSQL address for the database user `tradebot_server`. The server refuses to start with any other user, and never prints this value.
 - `APP_USERNAME`: the client's login name.
 - `APP_PASSWORD_HASH`: an Argon2 hash of the password (12 to 256 characters). Make it with `server.make_hash` (it asks for the password and prints only the hash).
 - `APP_LOGIN_SECRET`: 32 or more random bytes (see below for one way to make it).

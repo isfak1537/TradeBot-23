@@ -75,8 +75,8 @@ def token_ok(settings: Settings, token: str, now: datetime, revoked: "Optional[R
 
 
 class RevokedTokens:
-    """Ids of tokens that were logged out. Kept in memory only: a server restart forgets them (P5 moves this to the
-    database). An id is kept only until its own token would have expired anyway, so the list stays small."""
+    """Ids of tokens that were logged out. Kept in memory only: a server restart forgets them (DbRevokedTokens, below, keeps
+    them in the database and is what TRADEBOT_DATA=real uses). An id is kept only until its own token would have expired anyway, so the list stays small."""
 
     def __init__(self):
         self._until: dict[str, datetime] = {}
@@ -156,3 +156,33 @@ class LoginLimiter:
             del self._tries[k]
         while len(self._tries) >= self.max_addresses:
             del self._tries[next(iter(self._tries))]
+
+
+class DbRevokedTokens:
+    """The same job as RevokedTokens, but kept in the database (table revoked_tokens), so a server restart or a second
+    server process still refuses a token that was logged out. Only a SHA-256 hash of the token id is stored.
+
+    `open_records` returns a new Records connection; each call opens one and closes it again."""
+
+    def __init__(self, open_records):
+        self._open = open_records
+
+    def _connect(self):
+        try:
+            return self._open()
+        except SystemExit:  # Records exits when it cannot connect; here that must be an error of this request only
+            raise RuntimeError("the database is not reachable") from None
+
+    def revoke(self, jti: str, expires: datetime, now: datetime) -> None:
+        rec = self._connect()
+        try:
+            rec.revoke_token(jti, expires)
+        finally:
+            rec.close()
+
+    def contains(self, jti: str) -> bool:
+        rec = self._connect()
+        try:
+            return rec.token_revoked(jti)
+        finally:
+            rec.close()

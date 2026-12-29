@@ -4,7 +4,10 @@ The server refuses to start when a setting is missing or weak. Error messages na
 but never show its value.
 """
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Mapping, Optional
+
+from psycopg.conninfo import conninfo_to_dict
+import psycopg
 
 from argon2 import extract_parameters
 from argon2.exceptions import InvalidHashError
@@ -24,6 +27,9 @@ class Settings:
     username: str
     password_hash: str
     login_secret: str
+    database_url: Optional[str] = None  # only in real mode; never printed
+
+SERVER_DB_USER = "tradebot_server"  # the only database user the server may use (see docs/DATABASE_SETUP.md)
 
 
 def _need(env: Mapping[str, str], name: str) -> str:
@@ -33,12 +39,23 @@ def _need(env: Mapping[str, str], name: str) -> str:
     return value.strip()
 
 
+def _database_url(env: Mapping[str, str]) -> str:
+    """The server reads the database as tradebot_server and as nobody else, so it cannot write what only the bot writes."""
+    url = _need(env, "API_DATABASE_URL")
+    try:
+        user = conninfo_to_dict(url).get("user")
+    except psycopg.ProgrammingError:
+        raise ConfigError("API_DATABASE_URL is not a valid PostgreSQL URL") from None  # never show it: it may hold a password
+    if user != SERVER_DB_USER:
+        raise ConfigError(f"API_DATABASE_URL must use the database user {SERVER_DB_USER}")
+    return url
+
+
 def load_settings(env: Mapping[str, str]) -> Settings:
     data_mode = _need(env, "TRADEBOT_DATA")
-    if data_mode == "real":
-        raise ConfigError("TRADEBOT_DATA=real is not built yet (task P5). Use TRADEBOT_DATA=fake")
-    if data_mode != "fake":
-        raise ConfigError("TRADEBOT_DATA must be 'fake' for now")
+    if data_mode not in ("fake", "real"):
+        raise ConfigError("TRADEBOT_DATA must be 'fake' or 'real'")
+    database_url = _database_url(env) if data_mode == "real" else None
 
     username = _need(env, "APP_USERNAME")
 
@@ -55,4 +72,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
             "(for example python -c \"import secrets; print(secrets.token_hex(32))\")"
         )
 
-    return Settings(data_mode=data_mode, username=username, password_hash=password_hash, login_secret=secret)
+    return Settings(data_mode=data_mode, username=username, password_hash=password_hash, login_secret=secret,
+                    database_url=database_url)

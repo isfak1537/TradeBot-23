@@ -238,6 +238,14 @@ class Records:
         """The client says this order was not filled after all. The bot deletes nothing: a row with qty 0 is not a trade."""
         self.db.execute("UPDATE orders SET qty = 0, ret = NULL WHERE key = %s", (f"sig:{signal_id}",))
 
+    def sale_returns(self, market, book, since=None):
+        """The return after fees of each sale in this book ("paper" or "real"), from the date `since` when given.
+        A buy has no return, and a fill the client took back has qty 0, so neither is a sale."""
+        rows = self.db.execute("SELECT ret FROM orders WHERE market=%s AND mode = ANY(%s) AND side = 'SELL' AND qty > 0 "
+                               "AND ret IS NOT NULL AND date >= coalesce(%s::date, '-infinity') ORDER BY date",
+                               (market, BOOK_MODES[book], since))
+        return [float(r[0]) for r in rows]
+
     def orders(self, market):
         """[(date, symbol, side, qty, price, mode, reason)]"""
         rows = self.db.execute("SELECT date, symbol, side, qty, price, mode, reason FROM orders WHERE market=%s "
@@ -513,6 +521,13 @@ class Records:
         """symbol None is the news of the whole market."""
         return self._rows("SELECT id, headline, event, direction, url, published FROM news WHERE market=%s "
                           "AND symbol IS NOT DISTINCT FROM %s AND published >= %s ORDER BY id", (market, symbol, since))
+
+    def news_for_app(self, market, symbol=None, limit=200):
+        """Saved news of a market for the app, newest first, at most `limit` items. symbol None: every item of the
+        market, shares and the whole market; a name: only that share."""
+        where, values = ("", (market, limit)) if symbol is None else (" AND symbol = %s", (market, symbol, limit))
+        return self._rows("SELECT symbol, headline, event, direction, url, published, checked_at FROM news WHERE market=%s"
+                          f"{where} ORDER BY published DESC, id DESC LIMIT %s", values)
 
     def add_suggestion(self, market, symbol, signal_id, stance, text, urls):
         self.db.execute("INSERT INTO suggestions (market, symbol, signal_id, stance, text, urls) VALUES (%s,%s,%s,%s,%s,%s)",

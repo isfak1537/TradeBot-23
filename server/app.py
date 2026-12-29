@@ -24,12 +24,12 @@ log = logging.getLogger("tradebot.server")
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 
 
-def create_app(settings: Settings, store: Store, now: Optional[Callable[[], datetime]] = None) -> FastAPI:
+def create_app(settings: Settings, store: Store, now: Optional[Callable[[], datetime]] = None, revoked=None) -> FastAPI:
     clock = now or auth.dhaka_now
     # No /docs, /redoc or /openapi.json: nothing about the server's shape is shown to strangers.
     app = FastAPI(title="TradeBot-23 API", docs_url=None, redoc_url=None, openapi_url=None)
     limiter = auth.LoginLimiter()
-    revoked = auth.RevokedTokens()
+    revoked = revoked if revoked is not None else auth.RevokedTokens()
     errors.install(app)
 
     def require_login(authorization: Optional[str] = Header(default=None)) -> dict:
@@ -165,16 +165,25 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
 
     @v1.post("/devices", response_model=DeviceResponse)
     def devices(body: DeviceRequest):
-        return {"registered": store.register_device(body.installation_id, body.platform)}  # the id is never logged
+        return {"registered": guarded(store.register_device, body.installation_id, body.platform)}  # the id is never logged
 
     app.include_router(v1)
     return app
 
 
-def create_app_from_env(env: Optional[Mapping[str, str]] = None) -> FastAPI:
+def create_app_from_env(env: Optional[Mapping[str, str]] = None, now: Optional[Callable[[], datetime]] = None) -> FastAPI:
     """Used by uvicorn. Refuses to start, with a clear message, if a setting is missing or weak."""
     try:
         settings = load_settings(os.environ if env is None else env)
     except ConfigError as e:
         raise SystemExit(f"Server not started: {e}") from None
-    return create_app(settings, FakeStore(auth.dhaka_now))
+    clock = now or auth.dhaka_now
+    if settings.data_mode == "real":
+        from core.records import Records
+        from .real_store import RealStore
+
+        def open_records():
+            return Records(settings.database_url)
+
+        return create_app(settings, RealStore(open_records, clock), now=clock, revoked=auth.DbRevokedTokens(open_records))
+    return create_app(settings, FakeStore(clock), now=clock)

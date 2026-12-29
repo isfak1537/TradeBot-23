@@ -1,6 +1,6 @@
 """The Store is the shelf the server reads from.
 
-P1 uses FakeStore (invented data). Task P5 adds a real one that reads the bot's database.
+FakeStore holds invented data; RealStore reads and writes the bot's database.
 The server code stays the same because it only talks to this interface.
 """
 from abc import ABC, abstractmethod
