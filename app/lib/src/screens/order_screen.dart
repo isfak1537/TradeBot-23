@@ -23,6 +23,8 @@ class OrderScreen extends StatefulWidget {
 class _OrderScreenState extends State<OrderScreen> {
   Order? _order;
   Problem? _problem;
+  int _ticket = 0; // the newest load wins
+  Session? _session;
 
   @override
   void initState() {
@@ -30,16 +32,37 @@ class _OrderScreenState extends State<OrderScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final session = SessionScope.of(context);
+    if (!identical(session, _session)) {
+      _session?.resumes.removeListener(_onResume);
+      _session = session..resumes.addListener(_onResume);
+    }
+  }
+
+  @override
+  void dispose() {
+    _session?.resumes.removeListener(_onResume);
+    super.dispose();
+  }
+
+  void _onResume() {
+    if (mounted) _load(); // the order may have changed while the app was away
+  }
+
   Future<void> _load() async {
+    final ticket = ++_ticket;
     setState(() {
       _order = null;
       _problem = null;
     });
     final api = SessionScope.of(context).api;
     final order = await guard(context, () => api.order(widget.orderId), (p) {
-      if (mounted) setState(() => _problem = p);
+      if (mounted && ticket == _ticket) setState(() => _problem = p);
     });
-    if (mounted && order != null) setState(() => _order = order);
+    if (mounted && ticket == _ticket && order != null) setState(() => _order = order);
   }
 
   @override

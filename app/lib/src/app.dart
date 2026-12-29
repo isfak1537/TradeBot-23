@@ -39,12 +39,12 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// The phone may keep the app in the background for hours. On coming back, go to Main (an open order or a
-  /// half-typed Confirm would show old prices) and ask the server again.
+  /// The phone may keep the app in the background for hours, and the client leaves on purpose to place the order
+  /// at the broker. On coming back, every screen stays where it is: Main and Order ask the server again, Confirm
+  /// and Skip keep what was typed.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || _stage != _Stage.loggedIn) return;
-    _navigator.currentState?.popUntil((r) => r.isFirst);
     _session.resumes.value++;
   }
 

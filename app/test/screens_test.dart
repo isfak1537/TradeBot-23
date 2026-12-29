@@ -552,27 +552,87 @@ void main() {
       expect(find.text('DEMOA'), findsNothing);
     });
 
-    testWidgets('coming back while an order is open goes to Main with fresh data', (t) async {
+    testWidgets('coming back while an order is open keeps it open and reloads it in place', (t) async {
       final s = await start(t);
       await openOrder(t, idA);
-      s.server.orders = s.server.orders.where((o) => o['id'] != idA).toList();
+      expect(key('order-confirm'), findsOneWidget);
+      final before = s.server.calls('GET', '/v1/orders/$idA').length;
+      s.server.orders.firstWhere((o) => o['id'] == idA)['state'] = 'filled';
       await leaveAndComeBack(t);
+      expect(s.server.calls('GET', '/v1/orders/$idA').length, before + 1);
+      expect(key('refresh'), findsNothing); // still on the Order screen, not Main
+      expect(find.text('DEMOA'), findsOneWidget);
       expect(key('order-confirm'), findsNothing);
-      expect(key('refresh'), findsOneWidget);
-      expect(find.text('DEMOA'), findsNothing);
+      expect(find.text(Words.alreadyAnswered), findsOneWidget);
     });
 
-    testWidgets('coming back while Confirm is open goes to Main and drops what was typed', (t) async {
+    testWidgets('an order reloaded in place that cannot be reached shows the problem and no old order', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      s.server.offline = true;
+      await leaveAndComeBack(t);
+      expect(find.text(Words.noConnection), findsOneWidget);
+      expect(key('refresh'), findsNothing); // still the Order screen
+      expect(find.text('DEMOA'), findsNothing);
+      expect(key('order-confirm'), findsNothing);
+    });
+
+    testWidgets('coming back while Confirm is open keeps Confirm and what was typed, and sends nothing', (t) async {
       final s = await start(t);
       await openOrder(t, idA);
       await tap(t, key('order-confirm'));
       await t.enterText(key('qty-field'), '7');
-      s.server.orders = s.server.orders.where((o) => o['id'] != idA).toList();
+      await t.enterText(key('price-field'), '331.5');
       await leaveAndComeBack(t);
-      expect(key('qty-field'), findsNothing);
-      expect(key('refresh'), findsOneWidget);
-      expect(find.text('DEMOA'), findsNothing);
+      expect(key('confirm-save'), findsOneWidget);
+      expect(t.widget<TextField>(key('qty-field')).controller!.text, '7');
+      expect(t.widget<TextField>(key('price-field')).controller!.text, '331.5');
       expect(s.server.calls('POST', '/v1/orders'), isEmpty);
+    });
+
+    testWidgets('coming back while Skip is open keeps Skip and the chosen reason', (t) async {
+      await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-skip'));
+      await tap(t, key('reason-2'));
+      await leaveAndComeBack(t);
+      expect(key('skip-save'), findsOneWidget);
+      expect(t.widget<RadioGroup<int>>(key('reasons')).groupValue, 2);
+    });
+
+    testWidgets('Confirm still saves when the order expired while it was open (a late answer is allowed)', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-confirm'));
+      s.server.orders.firstWhere((o) => o['id'] == idA)['state'] = 'expired';
+      await leaveAndComeBack(t);
+      await tap(t, key('confirm-save'));
+      expect(s.server.calls('POST', '/v1/orders/$idA/confirm').length, 1);
+      expect(key('done-title'), findsOneWidget);
+    });
+
+    testWidgets('a 409 after coming back shows the error and keeps what was typed', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-confirm'));
+      await t.enterText(key('qty-field'), '9');
+      await leaveAndComeBack(t);
+      s.server.failWith = 'not_allowed';
+      await tap(t, key('confirm-save'));
+      expect(find.text(Words.notAllowed), findsOneWidget);
+      expect(t.widget<TextField>(key('qty-field')).controller!.text, '9');
+      expect(key('done-title'), findsNothing);
+    });
+
+    testWidgets('a 409 on Skip shows the error and keeps the chosen reason', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-skip'));
+      await tap(t, key('reason-1'));
+      s.server.failWith = 'not_allowed';
+      await tap(t, key('skip-save'));
+      expect(find.text(Words.notAllowed), findsOneWidget);
+      expect(t.widget<RadioGroup<int>>(key('reasons')).groupValue, 1);
     });
 
     testWidgets('coming back while logged out sends nothing', (t) async {
