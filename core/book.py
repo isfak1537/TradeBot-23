@@ -88,7 +88,8 @@ class Book:
                 proceeds = p["qty"] * r["open"] * (1 - fee)
                 self.cash += proceeds
                 ret = (r["open"] * (1 - fee)) / (p["px"] * (1 + fee)) - 1
-                fills.append({"date": d, "symbol": sym, "side": "SELL", "qty": p["qty"], "price": float(r["open"]), "reason": o["why"]})
+                fills.append({"date": d, "symbol": sym, "side": "SELL", "qty": p["qty"], "price": float(r["open"]), "reason": o["why"],
+                              "ret": float(ret)})
                 trades.append({"symbol": sym, "entry": p["d"], "exit": d, "entry_px": p["px"], "exit_px": float(r["open"]), "ret": ret, "reason": o["why"]})
                 events.append(f"Sold {sym}: {p['qty']} @ {r['open']:.2f} ({ret * 100:+.1f}%)")
                 del self.positions[sym]

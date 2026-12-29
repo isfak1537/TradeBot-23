@@ -1,7 +1,7 @@
 {
   "_note": "Only the client edits this file. Live mode needs every value below to be set.",
-  "dse": {"client_approved": false, "max_capital": 0, "paper_days_required": 20, "legal_ok": false},
-  "cse": {"client_approved": false, "max_capital": 0, "paper_days_required": 20, "legal_ok": false},
-  "binance": {"client_approved": false, "max_capital": 0, "paper_days_required": 20, "legal_ok": false},
-  "us": {"client_approved": false, "max_capital": 0, "paper_days_required": 20, "legal_ok": false}
+  "dse": {"client_approved": false, "paper_days_required": 20, "legal_ok": false},
+  "cse": {"client_approved": false, "paper_days_required": 20, "legal_ok": false},
+  "binance": {"client_approved": false, "paper_days_required": 20, "legal_ok": false},
+  "us": {"client_approved": false, "paper_days_required": 20, "legal_ok": false}
 }
