@@ -152,11 +152,15 @@ class TestConfirm(ActionCase):
         self.assert_error(self.confirm(A, {"state": "placed"}), 409, "not_allowed")
         self.assert_error(self.confirm(H_EXPIRED, {"state": "placed"}), 409, "not_allowed")
 
-    def test_a_blocked_order_cannot_be_confirmed(self):
-        for body in ({"state": "placed"}, {"state": "filled", "qty": 10, "price": 75.0}):
-            with self.subTest(body=body):
-                self.assert_error(self.confirm(D_BLOCK, body), 409, "not_allowed")
+    def test_a_blocked_order_cannot_be_placed(self):
+        self.assert_error(self.confirm(D_BLOCK, {"state": "placed"}), 409, "not_allowed")
         self.assertEqual(self.order(D_BLOCK)["state"], "waiting")
+
+    def test_a_client_who_bought_a_blocked_share_anyway_can_report_it_filled(self):
+        r = self.confirm(D_BLOCK, {"state": "filled", "qty": 10, "price": 75.0})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["state"], r.json()["filled_qty"], r.json()["filled_price"]), ("filled", 10, 75.0))
+        self.assertEqual(self.order(D_BLOCK)["news_result"], "block")  # the news result does not change
 
     def test_an_order_the_bot_sends_itself_cannot_be_confirmed(self):
         for body in ({"state": "placed"}, {"state": "filled", "qty": 4, "price": 60.0}):
@@ -264,9 +268,28 @@ class TestSkip(ActionCase):
     def test_the_reason_is_optional(self):
         self.assertEqual(self.post(f"/v1/orders/{A}/skip", None).status_code, 200)
 
-    def test_a_filled_order_cannot_be_skipped(self):
-        self.assert_error(self.skip(F_FILLED, {"reason": "x"}), 409, "not_allowed")
+    def test_skip_on_a_filled_order_means_I_did_not_buy_or_sell(self):
         self.assertEqual(self.order(F_FILLED)["state"], "filled")
+        r = self.skip(F_FILLED, {"reason": "I did not buy it after all"})
+        self.assertEqual(r.status_code, 200, r.text)
+        o = r.json()
+        self.assertEqual((o["state"], o["filled_qty"], o["filled_price"]), ("skipped", 0, None))
+        self.assertEqual(self.order(F_FILLED)["state"], "skipped")
+
+    def test_skip_on_a_filled_order_needs_no_reason_and_twice_is_safe(self):
+        self.assertEqual(self.post(f"/v1/orders/{F_FILLED}/skip", None).status_code, 200)
+        r = self.skip(F_FILLED)
+        self.assertEqual((r.status_code, r.json()["filled_qty"], r.json()["filled_price"]), (200, 0, None))
+
+    def test_a_later_fill_counts_again_and_replaces_the_values(self):
+        self.skip(F_FILLED)
+        r = self.confirm(F_FILLED, {"state": "filled", "qty": 7, "price": 55.5})
+        self.assertEqual((r.status_code, r.json()["state"], r.json()["filled_qty"], r.json()["filled_price"]),
+                         (200, "filled", 7, 55.5))
+
+    def test_a_filled_order_that_the_bot_sends_itself_still_cannot_be_skipped(self):
+        # An order with needs_confirm false is the broker's word, not the client's answer.
+        self.assert_error(self.skip(L_BOT), 409, "not_allowed")
 
     def test_skip_twice_is_safe(self):
         self.assertEqual(self.skip(A).status_code, 200)

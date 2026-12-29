@@ -1333,6 +1333,98 @@ void main() {
     });
   });
 
+  group('skip on a filled order: I did not buy or sell', () {
+    Future<S> openFilled(WidgetTester t, {String id = idA, String side = 'BUY', bool needsConfirm = true, String news = 'buy', String? tapKey, void Function(FakeServer)? tweak}) async {
+      final s = await start(t, tweak: tweak);
+      // The list on Main still shows it as waiting. The order has been answered since, so the server says filled.
+      final o = s.server.orders.firstWhere((o) => o['id'] == id);
+      o['state'] = 'filled';
+      o['filled_qty'] = 20;
+      o['filled_price'] = 64.5;
+      o['needs_confirm'] = needsConfirm;
+      o['news_result'] = news;
+      await tap(t, key(tapKey ?? 'order-$id'));
+      return s;
+    }
+
+    testWidgets('a filled buy shows what was answered and a button "I did not actually buy"', (t) async {
+      await openFilled(t);
+      expect(find.text(Words.alreadyAnswered), findsOneWidget);
+      expect(find.textContaining('20'), findsWidgets);
+      expect(t.widget<Text>(find.descendant(of: key('order-undo-fill'), matching: find.byType(Text))).data, Words.notBought);
+    });
+
+    testWidgets('a filled sell says "I did not actually sell"', (t) async {
+      await openFilled(t, id: idSell, side: 'SELL', news: 'sell');
+      expect(t.widget<Text>(find.descendant(of: key('order-undo-fill'), matching: find.byType(Text))).data, Words.notSold);
+    });
+
+    testWidgets('a waiting order has no such button', (t) async {
+      await start(t);
+      await openOrder(t, idA);
+      expect(key('order-undo-fill'), findsNothing);
+    });
+
+    testWidgets('an order that the bot sends itself has no button, also when filled', (t) async {
+      await openFilled(t, needsConfirm: false);
+      expect(key('order-undo-fill'), findsNothing);
+    });
+
+    testWidgets('a skipped order has no button', (t) async {
+      final s = await start(t);
+      final o = s.server.orders.firstWhere((o) => o['id'] == idA);
+      o['state'] = 'skipped';
+      await openOrder(t, idA);
+      expect(key('order-undo-fill'), findsNothing);
+    });
+
+    testWidgets('a filled order that news had blocked can still be taken back', (t) async {
+      await openFilled(t, id: idBlock, news: 'block', tapKey: 'blocked-$idBlock');
+      expect(key('order-undo-fill'), findsOneWidget);
+    });
+
+    testWidgets('the button asks once, and nothing is sent before the yes', (t) async {
+      final s = await openFilled(t);
+      await tap(t, key('order-undo-fill'));
+      expect(find.text(Words.undoFillAsk), findsOneWidget);
+      expect(s.server.calls('POST', '/v1/orders/$idA/skip'), isEmpty);
+      await tap(t, key('undo-fill-no'));
+      expect(s.server.calls('POST', '/v1/orders/$idA/skip'), isEmpty);
+      expect(key('order-undo-fill'), findsOneWidget);
+    });
+
+    testWidgets('yes sends one skip with no reason, and the app goes back to Main', (t) async {
+      final s = await openFilled(t);
+      await tap(t, key('order-undo-fill'));
+      await tap(t, key('undo-fill-yes'));
+      final sent = s.server.calls('POST', '/v1/orders/$idA/skip');
+      expect(sent.length, 1);
+      expect(sent.single.json, <String, dynamic>{});
+      final saved = s.server.orders.firstWhere((o) => o['id'] == idA);
+      expect((saved['state'], saved['filled_qty'], saved['filled_price']), ('skipped', 0, null));
+      expect(key('refresh'), findsOneWidget); // Main
+    });
+
+    testWidgets('a double tap on yes sends one request', (t) async {
+      final s = await openFilled(t, tweak: (s) => s.slowConfirm = const Duration(milliseconds: 200));
+      await tap(t, key('order-undo-fill'));
+      await t.tap(key('undo-fill-yes'));
+      await t.tap(key('undo-fill-yes'), warnIfMissed: false);
+      await t.pumpAndSettle(const Duration(seconds: 1));
+      expect(s.server.calls('POST', '/v1/orders/$idA/skip').length, 1);
+    });
+
+    testWidgets('a refusal (409) shows an error and keeps the order as it is', (t) async {
+      final s = await openFilled(t);
+      await tap(t, key('order-undo-fill'));
+      s.server.failWith = 'not_allowed';
+      await tap(t, key('undo-fill-yes'));
+      expect(find.text(Words.notAllowed), findsOneWidget);
+      expect(key('order-undo-fill'), findsOneWidget);
+      expect(s.server.orders.firstWhere((o) => o['id'] == idA)['state'], 'filled');
+    });
+  });
+
   group('source rules', () {
     test('no price, amount or advice text is written in the app', () {
       final money = RegExp(r'৳\s*[0-9]|USD\s*[0-9]');

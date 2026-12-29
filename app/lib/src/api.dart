@@ -210,8 +210,9 @@ class ApiClient {
     return _read(200, () => Order.fromJson(json));
   }
 
-  Future<Order> skip(String id, String reason) async {
-    final json = await _send('POST', ['v1', 'orders', id, 'skip'], body: {'reason': reason});
+  /// On a filled order, skip means "I did not buy or sell" and needs no reason.
+  Future<Order> skip(String id, [String? reason]) async {
+    final json = await _send('POST', ['v1', 'orders', id, 'skip'], body: {'reason': ?reason});
     return _read(200, () => Order.fromJson(json));
   }
 
