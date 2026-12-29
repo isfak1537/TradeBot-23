@@ -44,6 +44,10 @@ class LoginResponse(BaseModel):
     expires_at: str
 
 
+class LogoutResponse(BaseModel):
+    logged_out: bool
+
+
 class LastRun(BaseModel):
     ok: bool
     finished_at: str
