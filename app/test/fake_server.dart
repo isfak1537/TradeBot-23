@@ -314,7 +314,10 @@ class FakeServer {
         return _json(o);
       }
       if (one.group(2) == 'skip') {
+        // Like the real server: on a filled order this means "I did not buy or sell", so nothing is filled any more.
         o['state'] = 'skipped';
+        o['filled_qty'] = 0;
+        o['filled_price'] = null;
         return _json(o);
       }
     }

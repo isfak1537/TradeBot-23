@@ -55,7 +55,10 @@ def run(cfg, appr, plugin, strategy, h, records, broker, price=None, today=None,
         notify.show(out[-1])
 
     command = today is None
-    now = now or datetime.now(timezone.utc)
+
+    def clock():  # read at each use: a wait or a slow answer may have passed the sending time
+        return now or datetime.now(timezone.utc)
+
     off = cfg.get("mode", "off") == "off"
     box = notify.Outbox(records, cfg, paper=cfg.get("mode") != "live")
     if isinstance(broker, br.NotConnected):
@@ -83,22 +86,28 @@ def run(cfg, appr, plugin, strategy, h, records, broker, price=None, today=None,
             if not command or not off:
                 say(f"Mode {mode}: the bot sends no orders. Nothing was done.")
             return out
-        sending = True
-        if command:
+        day = today if not command else notify.local_time(cfg, clock()).date().isoformat()
+
+        def may_send():
+            """True while orders of `day` may be sent. With `today` given: always."""
+            if not command:
+                return True
             try:
-                today, sending = window(cfg, plugin, now)
+                found, is_open = window(cfg, plugin, clock())
             except Exception as e:  # without the calendar nothing is sent, and what is open is still looked after
                 say(f"The market calendar cannot be read ({type(e).__name__}). No order is sent.")
-                today, sending = notify.local_time(cfg, now).date().isoformat(), False
-        if not sending and not unfinished:
+                return False
+            return is_open and found == day
+
+        if not unfinished and not may_send():
             return out
-        p = Pass(cfg, plugin, records, broker, price or limit_price, today, "paper" if cancel_only else mode, say,
-                 sleep or time.sleep)
+        p = Pass(cfg, plugin, records, broker, price or limit_price, day, "paper" if cancel_only else mode, say,
+                 sleep or time.sleep, may_send)
         if cancel_only:
             if p.stopped():
                 p.cancel_all()
         else:
-            p.go(sending)
+            p.go()
     finally:
         records.unlock_market(market)
     return out
@@ -144,19 +153,21 @@ def row_state(order_state, filled):
 
 
 class Pass:
-    def __init__(self, cfg, plugin, records, broker, limit_price, today, mode, say, sleep):
+    def __init__(self, cfg, plugin, records, broker, limit_price, today, mode, say, sleep, may_send=lambda: True):
         self.cfg, self.plugin, self.records, self.broker = cfg, plugin, records, broker
         self.limit_price, self.today, self.mode, self.say, self.sleep = limit_price, today, mode, say, sleep
+        self.may_send = may_send  # asked right before every send
         self.market = cfg["name"]
         self.book_name = "real" if mode == "live" else "paper"
         self.box = notify.Outbox(records, cfg, paper=mode == "paper")
 
-    def go(self, sending):
+    def go(self):
         missing = [o for o in self.records.unfinished_orders(self.market) if self.check(o) == "missing"]
         if self.stopped():
             self.cancel_all()
             self.verify()
             return
+        sending = self.may_send()  # after any wait for a Stop
         if not sending:
             for order in missing:
                 self.close(order, "its sending time has passed")
@@ -414,8 +425,8 @@ class Pass:
         """Send a saved order. After a lost reply, ask first; send once more only if the broker does not know it.
         Returns False when nothing more may be sent."""
         for _ in range(2):
-            if self.stop_is_on():
-                return False  # go() then closes or cancels it
+            if self.stop_is_on() or not self.may_send():
+                return False  # go(), or the next run, then closes or cancels it
             try:
                 status = self.broker.place_order(order["client_order_id"], order["symbol"], order["side"], order["qty"],
                                                  order["limit_price"])
@@ -455,6 +466,9 @@ class Pass:
             with self.records.transaction():
                 self.records.lock_flags()  # a stop from here on waits until the order is saved, and then cancels it
                 if self.stop_is_on():
+                    return
+                if not self.may_send():  # the questions to the broker may have taken too long
+                    self.say("The sending time has passed; no more orders are sent")
                     return
                 if self.records.signal(row["id"])["state"] != "waiting":  # a stop or a run changed it meanwhile
                     continue

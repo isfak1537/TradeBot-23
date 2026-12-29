@@ -445,6 +445,184 @@ class TestMorePaths(Base):
         self.assertEqual(out.getvalue(), "")
 
 
+def dhaka(day, clock):
+    return datetime.fromisoformat(f"{day}T{clock}+06:00")
+
+
+class Clock:
+    """The computer's clock in a test. It moves only when the test says so."""
+
+    def __init__(self, test, start, *modules):
+        self.t = start
+        clock = self
+
+        class Moving(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock.t.astimezone(tz)
+
+        for module in modules:
+            patcher = mock.patch.object(module, "datetime", Moving)
+            patcher.start()
+            test.addCleanup(patcher.stop)
+
+    def during(self, test, owner, name, later):
+        """The clock reads `later` once owner.name has been called: that step was slow."""
+        real = getattr(owner, name)
+
+        def slow(*args, **kwargs):
+            self.t = later
+            return real(*args, **kwargs)
+
+        patcher = mock.patch.object(owner, name, side_effect=slow)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
+class TestTheClockOfADailyRunDSE(tc.DBBase):
+    """The trade date is decided when the run is saved, after the news step (task L7)."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["mode"] = "paper"
+        os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
+        with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w", encoding="utf-8") as f:
+            json.dump([f"S{i:02d}" for i in range(8)], f)
+        self.clock = Clock(self, dhaka("2026-12-16", "09:55:00"), daily)
+
+    def trade_dates(self, sleep=lambda s: None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            daily.run(self.cfg, {}, tc.FakeBD(self.cfg), Script(), self.h, self.rec, today="2026-12-15", sleep=sleep)
+        return {r["trade_date"] for r in self.rec.signals("dse") if r["state"] == "waiting"}
+
+    def test_a_news_step_that_passes_the_opening_gives_the_next_day(self):
+        self.clock.during(self, daily, "look", dhaka("2026-12-16", "10:04:00"))
+        self.assertEqual(self.trade_dates(), {"2026-12-17"})
+
+    def test_a_wait_for_a_stop_that_passes_the_opening_gives_the_next_day(self):
+        self.clock.t = dhaka("2026-12-16", "09:59:50")
+        self.rec.stop("dse", "lead", self.clock.t - timedelta(seconds=5))
+
+        def undo(seconds):
+            self.clock.t += timedelta(seconds=seconds)
+            self.rec.resume("dse", "lead", self.clock.t - timedelta(seconds=seconds), password_ok=True)
+
+        self.assertEqual(self.trade_dates(undo), {"2026-12-17"})
+        self.assertGreater(self.clock.t, dhaka("2026-12-16", "10:00:00"))
+
+
+class TestTheClockOfADailyRunWithABroker(Base):
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock(self, ny("2026-12-15", "09:25:00"), daily)
+
+    def trade_dates(self, sleep=lambda s: None):
+        self.quiet(daily.run, self.cfg, {}, self.plugin, self.script, self.h, self.rec, today="2026-12-14", sleep=sleep)
+        return {r["trade_date"] for r in self.rows("waiting")}
+
+    def test_a_news_step_that_passes_the_open_gives_the_next_session(self):
+        self.clock.during(self, daily, "look", ny("2026-12-15", "09:34:00"))
+        self.assertEqual(self.trade_dates(), {"2026-12-16"})
+
+    def test_a_wait_for_a_stop_that_passes_the_open_gives_the_next_session(self):
+        self.clock.t = ny("2026-12-15", "09:29:50")
+        self.rec.stop("dse", "lead", self.clock.t - timedelta(seconds=5))
+
+        def undo(seconds):
+            self.clock.t += timedelta(seconds=seconds)
+            self.rec.resume("dse", "lead", self.clock.t - timedelta(seconds=seconds), password_ok=True)
+
+        self.assertEqual(self.trade_dates(undo), {"2026-12-16"})
+
+
+class TestTheSendingTime(Base):
+    """The first 60 minutes are checked with the time of sending, not the time the command started."""
+
+    def setUp(self):
+        super().setUp()
+        self.daily("2026-12-14")
+        self.clock = Clock(self, ny("2026-12-15", "10:29:50"), executor)
+
+    def execute_now(self, sleep=lambda s: None):
+        return "\n".join(self.quiet(executor.run, self.cfg, {}, self.plugin, self.script, self.h, self.rec,
+                                    self.broker, sleep=sleep))
+
+    def test_inside_the_hour_it_sends(self):
+        self.execute_now()
+        self.assertEqual(len(self.broker.sent), 3)
+
+    def test_nothing_is_sent_after_a_wait_for_the_market_lock(self):
+        self.clock.during(self, self.rec, "lock_market", ny("2026-12-15", "10:31:00"))
+        self.execute_now()
+        self.assertEqual(self.broker.sent, [])
+
+    def test_nothing_is_sent_after_a_wait_for_a_stop(self):
+        self.rec.stop("dse", "lead", self.clock.t - timedelta(seconds=5))
+
+        def undo(seconds):
+            self.clock.t += timedelta(seconds=seconds)
+            self.rec.resume("dse", "lead", self.clock.t - timedelta(seconds=seconds), password_ok=True)
+
+        self.execute_now(undo)
+        self.assertEqual(self.broker.sent, [])
+
+    def test_nothing_is_sent_after_slow_answers_of_the_broker(self):
+        for slow in ("positions", "cash"):
+            self.clock.t = ny("2026-12-15", "10:29:50")
+            with self.subTest(slow):
+                self.clock.during(self, self.broker, slow, ny("2026-12-15", "10:31:00"))
+                self.execute_now()
+                self.assertEqual((self.broker.sent, self.rows("placed")), ([], []))
+
+    def test_the_hour_ends_between_two_orders(self):
+        self.clock.during(self, self.broker, "place_order", ny("2026-12-15", "10:31:00"))
+        self.execute_now()
+        self.assertEqual(len(self.broker.sent), 1)
+
+    def test_an_order_that_did_not_arrive_is_not_sent_again_after_the_hour(self):
+        self.broker.drop = 1
+        self.clock.during(self, self.broker, "place_order", ny("2026-12-15", "10:31:00"))
+        self.execute_now()
+        self.assertEqual(self.broker.sent, [])
+        self.execute_now()
+        self.assertEqual((self.broker.sent, self.rows("placed")), ([], []))
+
+
+class TestTheClockOfANewsCheck(tc.DBBase):
+    """In paper the book fills at the open, so news saved after it must not change the order (task L7)."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["mode"] = "paper"
+        os.makedirs(os.path.join(self.tmp, "records", "dse"), exist_ok=True)
+        with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w", encoding="utf-8") as f:
+            json.dump([f"S{i:02d}" for i in range(8)], f)
+        with contextlib.redirect_stdout(io.StringIO()):
+            daily.run(self.cfg, {}, tc.FakeBD(self.cfg), Script(), self.h, self.rec, today="2026-12-15",
+                      now=dhaka("2026-12-15", "17:00:00"))
+        self.row = next(r for r in self.rec.signals("dse") if r["state"] == "waiting")
+        self.rec.save_news("dse", self.row["symbol"], {"headline": "invented", "event": "trading_halt", "direction": "bad",
+                                                        "url": "https://example.com/a", "published": "2026-12-15"},
+                           dhaka("2026-12-16", "09:00:00"))
+        self.clock = Clock(self, dhaka("2026-12-16", "09:55:00"), news)
+
+    def result(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            news.recheck(self.cfg, {}, tc.FakeBD(self.cfg), Script(), self.h, self.rec, None)
+        return self.rec.signal(self.row["id"])["news_result"]
+
+    def test_before_the_opening_the_buy_is_blocked(self):
+        self.assertEqual(self.result(), "block")
+
+    def test_a_news_step_that_passes_the_opening_changes_nothing(self):
+        self.clock.during(self, news, "gather", dhaka("2026-12-16", "10:04:00"))
+        self.assertNotEqual(self.result(), "block")
+
+    def test_a_wait_for_the_market_lock_that_passes_the_opening_changes_nothing(self):
+        self.clock.during(self, self.rec, "lock_market", dhaka("2026-12-16", "10:04:00"))
+        self.assertNotEqual(self.result(), "block")
+
+
 class Repair(Base):
     def setUp(self):
         super().setUp()
