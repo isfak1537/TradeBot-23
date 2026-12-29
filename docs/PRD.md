@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Draft, waiting for the team lead's approval |
+| Status | Approved by the team lead on 2026-12-29 |
 | Owner | Team lead (@isfak1537) |
 | Written | 2026-12-29 |
 
@@ -140,7 +140,7 @@ A better strategy, a real broker for US shares, a broker connection for DSE and 
 
 ## 8. How we know it works
 
-The first group comes from decisions already made. The second is **proposed** and needs the lead's yes.
+All targets are approved by the team lead.
 
 | Measure | Target | When |
 | --- | --- | --- |
@@ -148,9 +148,9 @@ The first group comes from decisions already made. The second is **proposed** an
 | Fake-money run | 20 counted days for a market | Before any real money |
 | Backtest | Passes all three gates for the strategy in use | Before any real money |
 | Orders the client was never told about, counted in the real book | 0 | Always |
-| *Proposed:* daily runs finished by 15:30 Dhaka time | 19 of 20 | Fake-money run |
-| *Proposed:* failed runs with a message the same day | All | Fake-money run |
-| *Proposed:* orders the client answered before they expired | 8 of 10 | Rehearsal |
+| Daily runs finished by 15:30 Dhaka time | 19 of 20 | Fake-money run |
+| Failed runs with a message the same day | All | Fake-money run |
+| Orders the client answered before they expired | 8 of 10 | Rehearsal |
 
 ## 9. Where the strategy stands
 
