@@ -203,7 +203,7 @@ Client bought or sold:
 {"reason": "Price moved too much"}
 ```
 
-Returns the full order. Returns 409 if the order is already `filled`.
+Returns the full order. Returns 409 if the order is already `filled`. It also returns 409 when `needs_confirm` is `false`.
 
 ### POST /v1/stop
 

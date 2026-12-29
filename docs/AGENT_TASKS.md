@@ -154,13 +154,18 @@ Branch `feat/broker-interface`. Files: `core/broker.py`, `core/executor.py`, `do
 
 This task writes no real broker. Alpaca paper comes in L9. DSE and CSE have no broker API yet.
 
-- `Broker` interface: `place_order(client_order_id, symbol, side, qty, limit_price)`, `order_status(client_order_id)`, `cancel_order(client_order_id)`, `positions()`, `cash()`.
-- `NotConnected`: the default for every market. Every call raises a clear error, so `live_ready()` stays false.
-- `FakeBroker`: for tests. Can fill, part-fill, reject, and accept an order but lose the reply.
-- `Executor`: sends an order once. After a lost reply it asks `order_status` before it sends again. At start it compares the broker's positions with the book and stops with a message if they differ.
-- The executor runs in `live` after `core/gate.py` allows it, or in `paper` with a broker marked `is_paper`. In this phase only the second case may happen.
-- The daily report in `live` must not say "Simulated". It says that the bot sends the orders itself.
-- `docs/BROKER.md`: what to ask a broker for (test account, order, status, cancel, positions, cash, limits, IP rule, key rights) and the steps to add an adapter. Keys need trade rights only, never withdrawal.
+Built:
+
+- `Broker` interface: `place_order(client_order_id, symbol, side, qty, limit_price)`, `order_status(client_order_id)`, `cancel_order(client_order_id)`, `positions()`, `cash()`. `plugin.broker()` returns `NotConnected` for every market, and every call of it raises. `FakeBroker` is for tests.
+- `core/executor.py`, `run(cfg, appr, plugin, strategy, h, records, broker, limit_price, today)`. Nothing calls it yet, and there is no default limit price.
+- An order is saved in `broker_orders` with the signal id before it is sent. After a lost reply it asks `order_status` and sends again only when the broker does not know the order.
+- Stop cancels open orders after the 30 seconds; filled shares stay. While Stop is on nothing is sent. After the 20% loss limit sells are sent and buys are not.
+- A buy is made smaller until it fits the row's amount, the book's cash, the capital limit in `live` and the broker's cash. No short selling.
+- An unknown order status or a position mismatch blocks the market until the reason is gone, with one `warning` message. A rejected sell writes one `warning`.
+- It runs only with a broker marked `is_paper` in `paper`, or in `live` after `core/gate.py` allows it. In this phase `live` is impossible.
+- It never changes a book. The fills are on the signal rows (`filled_qty`, `filled_price`) for task L8.
+- The daily report in `live` says that the bot sends the orders itself.
+- `docs/BROKER.md`: what to ask a broker for and how to add an adapter. Keys need trade rights only, never withdrawal.
 
 Done when: tests prove a lost reply gives exactly one order, and a position mismatch stops the executor.
 
@@ -216,6 +221,7 @@ Problem: the book assumes every order fills at the next open. In `alert` the cli
 - Add `paper_confirm` per market, default false. When true, `paper` also waits for the client's answer, with fake money. This is for the rehearsal. Its days do not count toward the 20-day paper run.
 - `filled` holds the total quantity and average price so far. A new answer replaces the old one, so the same answer twice changes nothing.
 - A part-fill keeps the smaller quantity. A part-sell keeps the rest.
+- Build the one function that takes the fills of signal rows (`filled_qty`, `filled_price`, totals) into the book. It is used for the client's answers and, in task L9, for broker fills. It records what it has taken in as `applied[signal id]` (shares) in the book's state, takes in only the difference, and a daily run must keep that key. The executor reads it.
 - With no answer, an order expires when the bot handles the next price date. A sell that expired is signalled again if the rule still says sell.
 - A late `filled` for a skipped or expired order corrects the book.
 - `filled` on a low balance suggestion adds the shares to the book. If they cost more than the book's cash, the difference is money the client added: cash becomes 0, and `funded`, the peak and the previous value rise by that amount, so it counts neither as profit nor as loss. There is no new buy while the money put in is above `max_capital`.
@@ -237,6 +243,10 @@ Global stocks:
 - Keys come from `ALPACA_PAPER_KEY_ID` and `ALPACA_PAPER_SECRET`. Add the empty names to `.env.example`. With no key, say "not connected" and do nothing.
 - Trading days and hours come from Alpaca's calendar, in `America/New_York`. Never use a fixed Dhaka hour.
 - The signal uses the last finished US day. The order goes in at the next open.
+- Use the executor from L6 and the function from L8 that takes row fills into the book. For a market with a broker, turn off the simulated fill at the next open, both in the book and on the signal rows. Review what the daily run does with `placed` rows of such a market after a Stop.
+- Set the limit price rule, and decide when the executor runs. Also run it from `run.py stop`, so that open orders are cancelled right after the 30 seconds. Until then a Stop cancels only at the next executor run, and a stop from the app cancels only when the executor next runs.
+- Check in Alpaca's documentation that a repeated `client_order_id` is refused. Decide whether an open buy is cancelled when the 20% loss limit is hit, and which messages tell the client about broker fills.
+- When the broker's positions or cash cannot be read, the executor sends nothing and prints the reason, but writes no message. Write a message for it, without amounts and not again while the problem stays.
 - Keep our own book beside the Alpaca account and report any difference. Alpaca paper pays no dividends and charges no regulatory fees, so note this in the result.
 
 Crypto:
