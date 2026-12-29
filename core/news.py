@@ -277,7 +277,7 @@ def recheck(cfg, appr, plugin, strategy, h, records, claude, now=None):
     """Check waiting buys and held shares again. A result only gets stricter. Returns the printed report."""
     run_id = records.start_run("news", cfg["name"])
     try:
-        text = _recheck(cfg, appr, plugin, strategy, h, records, claude, now or datetime.now(timezone.utc))
+        text = _recheck(cfg, appr, plugin, strategy, h, records, claude, now)
     except BaseException as e:
         records.finish_run(run_id, False, f"খবর দেখা হয়নি ({type(e).__name__})")
         raise
@@ -294,15 +294,21 @@ def _recheck(cfg, appr, plugin, strategy, h, records, claude, now):
         return f"{head}: mode is off; nothing to do"
     book_name = "real" if mode in ("alert", "live") else "paper"
     opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
-    local = notify.local_time(cfg, now)
-    today = local.date().isoformat()
+
+    def clock():  # read at each use: the news step and the wait for the market lock may pass the opening
+        return now or datetime.now(timezone.utc)
+
+    started = clock()
+    today = notify.local_time(cfg, started).date().isoformat()
 
     def open_buys():
         """Buys that news can still stop. In paper the book fills at the open, so later news would be hindsight."""
-        rows = records.open_buys(market, BOOK_MODES[book_name], today)
+        local = notify.local_time(cfg, clock())
+        day = local.date().isoformat()
+        rows = records.open_buys(market, BOOK_MODES[book_name], day)
         if mode != "paper" or plugin.has_broker:  # an order at a broker can still be cancelled
             return rows
-        return [r for r in rows if r["trade_date"] > today or (opens is not None and local.time() < opens.replace(tzinfo=None))]
+        return [r for r in rows if r["trade_date"] > day or (opens is not None and local.time() < opens.replace(tzinfo=None))]
 
     def held_shares():
         return list((records.get_state(market, book_name) or {}).get("positions", {}))
@@ -319,7 +325,8 @@ def _recheck(cfg, appr, plugin, strategy, h, records, claude, now):
     lines = [f"{head} · mode {mode.upper()}"] + findings.lines()
     records.lock_market(market, wait=True)  # an execute, a daily run or a repair finishes first
     try:
-        text = _apply(cfg, records, claude, findings, lines, box, mode, book_name, today, now, open_buys, held_shares, plugin)
+        text = _apply(cfg, records, claude, findings, lines, box, mode, book_name, today, started, open_buys, held_shares,
+                      plugin)
     finally:
         records.unlock_market(market)
     box.flush()

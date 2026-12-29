@@ -134,7 +134,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   always label a suggestion as Claude's opinion that can be wrong.
 - `run.py news <market>` checks waiting buys and held shares again. A result only gets stricter. Without a broker a
   `placed` row is not changed (severe news gives a warning message), and in paper a buy is not changed once its market
-  has opened. With a broker a `placed` buy is blocked like a waiting one, so that it is cancelled.
+  has opened (the time is read when the result is saved, after the news step). With a broker a `placed` buy is blocked like a waiting one, so that it is cancelled.
 - The book `<market>:nonews` is the paper book without news. It sends nothing. It fills `equity.without_news`; in the
   real book both columns hold the same value. It starts as a copy of the paper book whenever the two are not at the same
   date. No news checked means equal curves, which says nothing about whether news helps. While `paper_confirm` is on it
@@ -162,7 +162,8 @@ there. Such a market can name its time zone as `zone` in `config/markets.json` (
 the market is then read in that zone.
 
 - `run.py execute <market>` sends the orders of the trade date, and only in the first 60 minutes after the open. Nothing
-  is queued overnight. At other times it only asks about open orders and cancels. When the market is closed and nothing is
+  is queued overnight. The time is read again right before every send, so a wait for the market lock or for a Stop, or
+  a slow answer of the broker, cannot carry an order past the hour. At other times it only asks about open orders and cancels. When the market is closed and nothing is
   open, it prints nothing and calls nothing.
 - `day` limit orders. Buy: last close +1%. Sell: last close -3%. Sell because of the loss limit: last close -10%. Rounded
   down to the cent (to 0.0001 under 1 USD). A buy is sized with its limit price.

@@ -204,7 +204,8 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
             safety()
         print(f"[{name}] mode is off; nothing to do")
         return None, None
-    now = now or datetime.now(timezone.utc)
+    given = now  # a test's clock; without one, the time is read again when it is used after a slow step
+    now = given or datetime.now(timezone.utc)  # for the market's date and the question to the broker
     broker = None
     if plugin.has_broker:
         if cfg.get("paper_confirm"):
@@ -260,6 +261,8 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
                 records.lock_flags()  # a stop pressed from here on is applied after this run is saved
                 if not _undo_wait(records, cfg["name"]):
                     records.expire_signals(cfg["name"], "paper" if real else "real")  # the book this run does not use
+                    # The trade date is decided now: after the news and any wait, the market may have opened.
+                    now = given or datetime.now(timezone.utc)
                     text, problem = process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode,
                                             lines, now, box, findings, at_broker)
                     safety()
