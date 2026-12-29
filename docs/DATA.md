@@ -16,6 +16,8 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `state` | The paper book (`dse`) and the real book (`dse:real`) | bot | bot, server |
 | `paper_days` | One row per counted day on fake money | bot | bot, server |
 | `orders` | Fills in the books, with `ret`, the return of a sale after fees | bot | bot, server |
+| `broker_orders` | Orders the bot sends to a broker itself, one per signal | bot (`core/executor.py`) | bot only |
+| `broker_blocks` | Why the executor sends nothing for a market, and for which shares | bot (`core/executor.py`) | bot only |
 | `signals` | One row per order or low balance suggestion shown to the client | bot; server changes only `state`, `filled_qty`, `filled_price` | bot, server |
 | `equity` | Value per market, book and date | bot | server, bot |
 | `capital_limits` | Every capital limit, with its time and who set it. The newest row counts | server (`client`), `run.py limit` (`lead`) | bot, server |
@@ -49,7 +51,8 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   an undo within 30 seconds. What the client already placed or filled stays. A later run with a new price date may give
   a new order for the same share.
 - A run also expires the `waiting` rows of the book it does not use.
-- The bot changes only rows that are still `waiting`, so it never overwrites an answer.
+- The daily run changes only rows that are still `waiting`, so it never overwrites an answer. The executor also changes
+  the rows of its own orders (see Broker orders).
 - If the bot does not run, rows stay `waiting`. Show the client when it last ran.
 - Until task L8 the real book still assumes that an unanswered order was filled.
 - `available` is the most the bot allows for the order. In paper, waiting buys share the cash in their order, and money
@@ -70,6 +73,20 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   run is saved and then expires its rows.
 - `state.pending` can still hold an order that a stop expired, until the next run. Take `sell_signal` and waiting orders
   from `signals`.
+
+## Broker orders
+
+Only for a market with a broker connection. DSE and CSE have none, and nothing calls the executor yet (task L9).
+
+- `client_order_id` is the signal id. The order is saved and committed before it is sent, and the row becomes `placed`
+  then, so no run and no Stop expires an order that may be at the broker.
+- The broker's word decides the row: still open is `placed`; ended with anything filled is `filled`; ended with nothing
+  filled is `rejected` or `expired`. `filled_qty` and `filled_price` are the total so far and its average, as in a
+  client's answer. So the server must not change a row with `needs_confirm` false.
+- When a status cannot be read, or the positions differ from the book, nothing is sent for the market until the reason
+  is gone. Nothing is corrected by itself.
+- The executor never changes a book. Positions expected at the broker are those of the book plus the fills the book has
+  not taken in: `filled_qty` minus `applied[signal id]` in the book's state (task L8 writes it).
 
 ## Messages and runs
 

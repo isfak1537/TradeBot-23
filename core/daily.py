@@ -340,7 +340,7 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         lines += ["", "Since the last run:" if many else "Today:"] + [f"  {e}" for e in events]
     if unsent:
         lines += ["", "Not sent to you (signals from missed days):"] + unsent_lines(unsent, book, frames, last)
-    action = "Place at the next open" if mode == "alert" else "Simulated at the next open"
+    action = {"alert": "Place at the next open", "live": "The bot sends these orders itself"}.get(mode, "Simulated at the next open")
     lines += ["", f"Orders for the next trading day ({action}):"]
     listed = [o for o in book.pending if (o["sym"], o["side"]) not in answered]
     lines += [order_line(o, cfg["currency"]) for o in listed] or ["  none"]

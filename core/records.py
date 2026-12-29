@@ -18,6 +18,7 @@ SIGNAL_COLUMNS = ("id", "market", "currency", "mode", "signal_date", "trade_date
                   "reason", "news_reason", "news_checked")
 SIGNAL_NUMBERS = ("suggested_qty", "last_close", "available", "one_share_cost")
 UNDO_WINDOW = timedelta(seconds=30)  # after a stop the client may undo it without the password
+UNFINISHED = ("sending", "open", "partially_filled", "unknown")  # broker orders that may still change
 
 
 def connect(url, name):
@@ -301,10 +302,11 @@ class Records:
                             (by, now, undo, now, market))
             return "undone" if undo else "resumed"
 
-    def halted(self, market):
-        """True when the book of the running mode stopped at its loss limit and no resume came after that."""
-        safety = self.safety(market)
-        book = "real" if safety and safety["mode"] in BOOK_MODES["real"] else "paper"
+    def halted(self, market, book=None):
+        """True when the book (by default that of the running mode) stopped at its loss limit and no resume came after."""
+        if book is None:
+            safety = self.safety(market)
+            book = "real" if safety and safety["mode"] in BOOK_MODES["real"] else "paper"
         state = self.get_state(market, book)
         if not state or not state.get("halted"):
             return False
@@ -385,3 +387,62 @@ class Records:
                         (market,))
             row = cur.fetchone()
         return plain(row) if row else None
+
+    # ---- orders that the bot sends to a broker itself (core/executor.py)
+
+    def try_lock_executor(self, market):
+        """One executor per market. The lock ends with unlock_executor, or with the connection if the process dies."""
+        return self.db.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (f"tradebot-executor:{market}",)).fetchone()[0]
+
+    def unlock_executor(self, market):
+        self.db.execute("SELECT pg_advisory_unlock(hashtext(%s))", (f"tradebot-executor:{market}",))
+
+    def _rows(self, query, values):
+        with self.db.cursor(row_factory=dict_row) as cur:
+            cur.execute(query, values)
+            return [plain(r) for r in cur.fetchall()]
+
+    def unfinished_orders(self, market):
+        return self._rows('SELECT * FROM broker_orders WHERE market=%s AND state = ANY(%s) ORDER BY created, client_order_id',
+                          (market, list(UNFINISHED)))
+
+    def broker_fills(self, market, mode):
+        return self._rows("SELECT * FROM broker_orders WHERE market=%s AND mode=%s AND filled_qty > 0", (market, mode))
+
+    def add_broker_order(self, client_order_id, market, mode, symbol, side, qty, limit_price):
+        """Save an order before it is sent. Returns it, or None when this signal already has one."""
+        rows = self._rows("INSERT INTO broker_orders (client_order_id, market, mode, symbol, side, qty, limit_price, state) "
+                          "VALUES (%s,%s,%s,%s,%s,%s,%s,'sending') ON CONFLICT (client_order_id) DO NOTHING RETURNING *",
+                          (client_order_id, market, mode, symbol, side, numeric(qty), numeric(limit_price)))
+        return rows[0] if rows else None
+
+    def update_broker_order(self, client_order_id, state, filled_qty, filled_price, acknowledged):
+        self.db.execute("UPDATE broker_orders SET state=%s, filled_qty=%s, filled_price=%s, acknowledged=%s, updated=now() "
+                        "WHERE client_order_id=%s", (state, numeric(filled_qty),
+                        None if filled_price is None else numeric(filled_price), acknowledged, client_order_id))
+
+    def signal(self, signal_id):
+        rows = self._rows("SELECT * FROM signals WHERE id=%s", (signal_id,))
+        return rows[0] if rows else None
+
+    def set_signal(self, signal_id, state, filled_qty, filled_price):
+        """For an order the bot sends itself: the broker's word is what happened."""
+        self.db.execute("UPDATE signals SET state=%s, filled_qty=%s, filled_price=%s WHERE id=%s",
+                        (state, numeric(filled_qty), None if filled_price is None else numeric(filled_price), signal_id))
+
+    def sendable_signals(self, market, mode, trade_date):
+        """Waiting rows of this trading day that the bot may send, sells first. A blocked buy is never sent."""
+        return self._rows("SELECT * FROM signals WHERE market=%s AND mode=%s AND trade_date=%s AND state = 'waiting' "
+                          "AND NOT needs_confirm AND NOT low_balance AND (side = 'SELL' OR news_result <> 'block') "
+                          'ORDER BY side DESC, id COLLATE "C"', (market, mode, trade_date))
+
+    def block(self, market, kind):
+        """The shares that stop the executor for this reason; empty when it is not blocked."""
+        row = self.db.execute("SELECT symbols FROM broker_blocks WHERE market=%s AND kind=%s", (market, kind)).fetchone()
+        return row[0] if row else []
+
+    def put_block(self, market, kind, symbols):
+        self.db.execute("INSERT INTO broker_blocks (market, kind, symbols) VALUES (%s,%s,%s) "
+                        "ON CONFLICT (market, kind) DO UPDATE SET symbols = excluded.symbols, since = "
+                        "CASE WHEN broker_blocks.symbols = '{}' THEN now() ELSE broker_blocks.since END",
+                        (market, kind, list(symbols)))
