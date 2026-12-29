@@ -84,3 +84,7 @@ Five failed logins in 15 minutes lock that client address (others are not affect
 proxy must pass the real address, or every client looks like one address.
 
 Tests for the server: `.venv\\Scripts\\python -m unittest tests.test_server` (Windows) or `.venv/bin/python -m unittest tests.test_server` (Mac, Linux).
+
+## App (for the client's phone)
+
+The Flutter app is in `app/`. How to run its tests and build it is in `app/README.md`. It needs Flutter 3.50.4 and no internet for the tests.

@@ -1,0 +1,28 @@
+import 'strings.dart';
+
+String _group(int n) {
+  final s = n.abs().toString();
+  final out = StringBuffer(n < 0 ? '-' : '');
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) out.write(',');
+    out.write(s[i]);
+  }
+  return out.toString();
+}
+
+/// A whole amount with its currency, for example ৳9,940. Rounded to whole money: it is only a guide.
+String money(String currency, num value) => (currency == 'BDT' ? '৳' : '$currency ') + _group(value.round());
+
+/// A price with two decimals, as the broker shows it.
+String price(num value) => value.toStringAsFixed(2);
+
+/// "28 ডিসেম্বর 15:02" in Dhaka time (UTC+6), whatever the phone's own time zone is.
+String dhakaTime(String iso) {
+  final t = DateTime.parse(iso).toUtc().add(const Duration(hours: 6));
+  final h = t.hour.toString().padLeft(2, '0');
+  final m = t.minute.toString().padLeft(2, '0');
+  return '${Words.dayMonth(t)} $h:$m';
+}
+
+/// An exact price with its currency, for example ৳540.15.
+String moneyExact(String currency, num value) => (currency == 'BDT' ? '৳' : '$currency ') + price(value);
