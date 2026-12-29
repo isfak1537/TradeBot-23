@@ -1,3 +1,6 @@
+from core.broker import NotConnected
+
+
 class MarketPlugin:
     supports_alert = False
 
@@ -15,6 +18,10 @@ class MarketPlugin:
 
     def locked(self, row, prev_close, side):
         return False
+
+    def broker(self):
+        """The broker that takes this market's orders. None is built yet."""
+        return NotConnected(self.cfg["name"])
 
     def live_ready(self):
         return False, "no live order route built"

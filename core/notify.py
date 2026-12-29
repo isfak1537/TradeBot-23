@@ -60,6 +60,17 @@ class Outbox:
     def run_failed(self):
         self.add("run_failed", "আজকের হিসাব হয়নি", "Bot আজ কাজ শেষ করতে পারেনি। দলনেতাকে জানান।")
 
+    def broker_unknown(self, symbols):
+        self.add("warning", "সতর্কতা", f"একটা order পৌঁছেছে কি না জানা যাচ্ছে না: {', '.join(symbols)}। "
+                 "Bot আর কোনো order পাঠাচ্ছে না। Broker-এ দেখুন।")
+
+    def broker_mismatch(self, symbols):
+        self.add("warning", "সতর্কতা", f"Broker আর bot-এর হিসাবে এই শেয়ার মিলছে না: {', '.join(symbols)}। "
+                 "Bot কোনো order পাঠাচ্ছে না। দলনেতাকে জানান।")
+
+    def sell_rejected(self, symbol):
+        self.add("warning", "সতর্কতা", f"Broker এই শেয়ার বেচার order নেয়নি: {symbol}। শেয়ার এখনো হাতে আছে। দলনেতাকে জানান।")
+
     def warning(self, symbols, printed):
         """The real book holds shares that this run does not watch. At most once a day for the same shares."""
         body = f"আসল টাকার এই শেয়ার bot দেখছে না: {', '.join(symbols)}। বেচতে বলবে না, নিজে দেখুন।"

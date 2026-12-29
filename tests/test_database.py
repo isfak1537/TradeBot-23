@@ -78,7 +78,7 @@ class TestMigrations(unittest.TestCase):
     def test_empty_database_then_twice(self):
         self.assertEqual(records.migrate(self.owner), [n for n, _ in records.migration_files()])
         self.assertEqual(self.tables(), [
-            "capital_limits", "confirmations", "decisions", "devices", "equity", "flags", "messages", "news", "orders",
+            "broker_blocks", "broker_orders", "capital_limits", "confirmations", "decisions", "devices", "equity", "flags", "messages", "news", "orders",
             "paper_days", "reports", "revoked_tokens", "runs", "safety", "schema_migrations", "signals", "state",
             "suggestions"])
         self.assertEqual(records.migrate(self.owner), [])
