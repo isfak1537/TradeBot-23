@@ -247,6 +247,7 @@ class FakeServer {
       final m = r.url.queryParameters['market'];
       return _json({'positions': positions.where((p) => m == null || p['market'] == m).toList()});
     }
+    if (r.method == 'POST' && path == '/v1/devices') return _json({'registered': true});
     if (r.method == 'POST' && path == '/v1/stop') {
       final body = jsonDecode(r.body) as Map<String, dynamic>;
       for (final m in markets) {

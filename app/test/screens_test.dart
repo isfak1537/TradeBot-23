@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tradebot_app/src/app.dart';
 import 'package:tradebot_app/src/links.dart';
+import 'package:tradebot_app/src/push.dart';
 import 'package:tradebot_app/src/strings.dart';
 
 import 'fake_server.dart';
@@ -14,14 +15,14 @@ const idSell = 'dse-2026-12-29-DEMOC-SELL';
 const idBlock = 'dse-2026-12-29-DEMOD-BUY';
 const idBot = 'us-2026-12-29-DEMOL-BUY';
 
-Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak, LinkOpener? opener, DateTime Function()? now}) async {
+Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak, LinkOpener? opener, DateTime Function()? now, Push? push}) async {
   t.view.physicalSize = const Size(390, 844);
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   final s = setup(token: token);
   tweak?.call(s.server);
-  await t.pumpWidget(TradeBotApp(api: s.api, now: now ?? () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true));
+  await t.pumpWidget(TradeBotApp(api: s.api, now: now ?? () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true, push: push ?? NoPush()));
   await t.pumpAndSettle();
   return S(s.server, s.tokens);
 }
@@ -1499,7 +1500,8 @@ void main() {
           expect(text.contains(bad), isFalse, reason: '${f.path} contains $bad');
         }
       }
-      // The only things the app may send are login, confirm, skip, stop, resume and the capital limit.
+      // The only things the app may send are login, confirm, skip, stop, resume, the capital limit and the phone's
+      // notification id.
       // Nothing about the mode or a loss limit ever leaves the phone.
       final api = File('lib/src/api.dart').readAsStringSync();
       expect(api.contains("'mode'"), isFalse);
@@ -1507,6 +1509,7 @@ void main() {
       final posts = RegExp(r"_send\(\s*'POST',\s*\[([^\]]*)\]").allMatches(api).map((m) => m.group(1)).toList();
       expect(posts, [
         "'v1', 'login'",
+        "'v1', 'devices'",
         "'v1', 'orders', id, 'confirm'",
         "'v1', 'orders', id, 'skip'",
         "'v1', 'stop'",
