@@ -35,7 +35,8 @@ def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="wai
     day = trade_date(cfg, signal_date, now)
     fee = cfg["fee"]
     mark = "paper-" if mode == "paper" else ""
-    cash = book.cash  # in paper, what is left for the waiting buys; money from sales not yet filled is not counted
+    # In paper, what is left for the waiting buys; money from sales not yet filled is not counted.
+    cash = book.cash - sum(book.reserved.values())
 
     def row(sym, side, why, qty, close, low=False, available=None, cost=None):
         return {"id": f"{cfg['name']}-{mark}{day}-{sym}-{side}", "market": cfg["name"], "currency": cfg["currency"],
@@ -43,7 +44,7 @@ def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="wai
                 "suggested_qty": qty, "last_close": close, "low_balance": low,
                 "available": None if available is None else _down(available),
                 "one_share_cost": None if cost is None else _up(cost), "state": state,
-                "news_result": "buy" if side == "BUY" else "sell", "needs_confirm": mode == "alert",
+                "news_result": "buy" if side == "BUY" else "sell", "needs_confirm": mode == "alert" or book.confirm,
                 "reason": why, "news_reason": None, "news_checked": False}
 
     out = []
@@ -51,7 +52,10 @@ def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="wai
         sym = o["sym"]
         if o["side"] == "SELL":
             held = book.positions[sym]
-            out.append(row(sym, "SELL", o["why"], held["qty"], book.last_close.get(sym, held["px"])))
+            why = o["why"]
+            if book.confirm and book.k + 1 - held["k"] < book.plugin.settle_days(held["d"]):
+                why += " · shares not settled yet"
+            out.append(row(sym, "SELL", why, held["qty"], book.last_close.get(sym, held["px"])))
             continue
         close = book.last_close[sym]
         cost = close * (1 + fee)

@@ -444,6 +444,9 @@ class TestSeparateBooks(DBBase):
         self.cfg["slot"] = 0.5
         self.run_day("alert", "2026-12-14")
         self.script.buy = False  # no further signals, so exactly these two are held
+        with testdb.connect(testdb.as_user("tradebot_server")) as server:  # the client reports both as bought
+            server.execute("UPDATE tradebot.signals SET state = 'filled', filled_qty = suggested_qty, "
+                           "filled_price = last_close WHERE state = 'waiting' AND NOT low_balance")
         self.run_day("alert", "2026-12-15")
         self.script.buy = True
         held = self.real()["positions"]
@@ -733,13 +736,13 @@ class TestMissedDays(DBBase):
 
     def test_sell_received_before_the_pause_still_fills(self):
         self.seed("real", ["S00"], [self.sell("S00")])
-        self.run_day("2026-12-17", "alert", script=DatedScript(), plugin=TaggedBD)
+        self.run_day("2026-12-17", "live", script=DatedScript(), plugin=TaggedBD)
         self.assertEqual(self.rec.get_state("dse", "real")["positions"], {})
         self.assertEqual([o[:3] for o in self.orders()], [("2026-12-15", "S00", "SELL")])
 
     def test_kill_switch_on_a_missed_day_waits_until_the_client_has_seen_it(self):
         before = self.seed("real", ["S00", "S01"])
-        report, _ = self.run_day("2026-12-17", "alert", CrashBD)
+        report, _ = self.run_day("2026-12-17", "live", CrashBD)
         s = self.rec.get_state("dse", "real")
         self.assertTrue(s["halted"])
         self.assertEqual(s["positions"], before["positions"])
@@ -747,7 +750,7 @@ class TestMissedDays(DBBase):
         self.assertEqual(sorted(o["sym"] for o in s["pending"]), ["S00", "S01"])
         self.assertIn("  SELL S00: kill switch", report)
         self.assertIn("  SELL S01: kill switch", report)
-        self.run_day("2026-12-18", "alert", CrashBD)
+        self.run_day("2026-12-18", "live", CrashBD)
         self.assertEqual(self.rec.get_state("dse", "real")["positions"], {})
         self.assertEqual([o[:2] for o in self.orders()], [("2026-12-18", "S00"), ("2026-12-18", "S01")])
 
@@ -755,7 +758,7 @@ class TestMissedDays(DBBase):
         self.seed("real", ["S00", "S01"], [self.sell("S00")])
         CrashBD.locked_first = ("S00",)
         self.addCleanup(setattr, CrashBD, "locked_first", ())
-        self.run_day("2026-12-17", "alert", CrashBD)
+        self.run_day("2026-12-17", "live", CrashBD)
         s = self.rec.get_state("dse", "real")
         self.assertEqual(set(s["positions"]), {"S01"})
         self.assertEqual([o[:3] for o in self.orders()], [("2026-12-16", "S00", "SELL")])

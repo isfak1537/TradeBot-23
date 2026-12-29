@@ -15,7 +15,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `reports` | Backtest reports | bot | bot, server |
 | `state` | The paper book (`dse`), the real book (`dse:real`) and the paper book without news (`dse:nonews`) | bot | bot, server |
 | `paper_days` | One row per counted day on fake money | bot | bot, server |
-| `orders` | Fills in the books, with `ret`, the return of a sale after fees | bot | bot, server |
+| `orders` | Fills in the books and the fills the client reported, with `ret`, the return of a sale after fees | bot | bot, server |
 | `broker_orders` | Orders the bot sends to a broker itself, one per signal | bot (`core/executor.py`) | bot only |
 | `broker_blocks` | Why the executor sends nothing for a market, and for which shares | bot (`core/executor.py`) | bot only |
 | `signals` | One row per order or low balance suggestion shown to the client | bot; server changes only `state`, `filled_qty`, `filled_price` | bot, server |
@@ -54,10 +54,45 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - The daily run changes only rows that are still `waiting`, so it never overwrites an answer. The executor also changes
   the rows of its own orders (see Broker orders).
 - If the bot does not run, rows stay `waiting`. Show the client when it last ran.
-- Until task L8 the real book still assumes that an unanswered order was filled.
 - `available` is the most the bot allows for the order. In paper, waiting buys share the cash in their order, and money
   from a sale that is not filled yet is not counted. So a paper low balance buy can still be filled.
-- `needs_confirm` is true only in `alert`. `news_result` and `news_checked` come from the news step (see News).
+- `needs_confirm` is true in `alert`, and in `paper` when the market has `paper_confirm`. `news_result` and `news_checked` come from the news step (see News).
+
+## The client's answers
+
+- A book "waits for answers" in `alert`, and in `paper` with `paper_confirm`. There nothing fills by itself: holdings and
+  cash change only from rows in state `filled`. `filled_qty` and `filled_price` are totals; the bot takes only what changed.
+- The answer of a `waiting` row expires at the next price date. A later `filled` still counts. A `placed` buy without a
+  result is not a holding, but its share gets no new buy signal and its money and place stay reserved.
+- An answer that cannot be true (a sale of more than is held, a fraction of a share) is not taken in. The client gets one
+  message.
+- A buy that costs more than the cash is money the client added: `funded` rises by the rest, and so do the start value,
+  the peak and the previous value. A correction that lowers the cost takes it out again.
+- A corrected answer gives the book that would have had the right answer from the start. Past rows of `equity` stay as
+  recorded, and a halted book stays halted until a resume. A larger total never lowers the peak, because it may be a
+  later part of the same order.
+- Each answer the bot took in has one row in `orders` with the key `sig:<signal id>`; a correction updates it.
+- A `filled` row that the client turns to `skipped` ("I did not buy or sell") leaves the book as if the answer had never
+  been given. Its `orders` row stays with `qty` 0 and no `ret`: it is not a trade. It is refused when the shares of that
+  buy are already reported sold.
+- Each answer keeps the fee it was first taken in with. A changed fee in the config never moves money already in a book.
+- `run.py remind` reminds of `placed` orders without a result once on every trading day.
+- `core/holdings.py` `view(cfg, records, book)` gives holdings and cash with the answers no run has taken in yet. It
+  writes nothing. The server uses it (task P5).
+- The book's state keeps `applied[signal id]` (shares taken in), and `log`, `base`, `taken` and `refused`, from which the
+  holdings are worked out. Only the bot writes them.
+- `run.py restart <market>`: after a gap too long for the daily run, the lead enters the shares the client really holds.
+  Later changes to answers from before it do not reach the book.
+
+## The paper book and `paper_confirm`
+
+- Each switch of `paper_confirm` starts a new paper book with `start_cash` at the next paper run. Its waiting rows expire,
+  and answers to the old book's signals do not reach it. Old signals, orders and equity rows stay.
+- The new book's state holds `since`, the date it started, and `confirm` while the setting is on. Paper days before
+  `since` no longer count. While `paper_confirm` is on, no day counts.
+- When the state has `since`, `/v1/results` for paper uses only `equity` and `orders` rows from that date.
+- `equity` holds one row per market, book and date. When a switch is followed by a run on a price date the old book had
+  already recorded, the new book's row replaces that one day.
 
 ## News
 
@@ -78,7 +113,8 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   changed; severe news gives a warning message. In paper a buy is not changed once its market has opened.
 - The book `<market>:nonews` is the paper book without news. It sends nothing. It fills `equity.without_news`; in the
   real book both columns hold the same value. It starts as a copy of the paper book whenever the two are not at the same
-  date. No news checked means equal curves, which says nothing about whether news helps.
+  date. No news checked means equal curves, which says nothing about whether news helps. While `paper_confirm` is on it
+  does not run, and both columns hold the same value.
 
 ## Stop and resume
 

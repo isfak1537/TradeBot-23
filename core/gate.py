@@ -3,6 +3,15 @@ MODES = ("off", "paper", "alert", "live")
 ALERT_CHECKS = ("backtest passed", "paper run", "client approval", "limits armed")
 
 
+def paper_days(cfg, records, h):
+    """Counted days on fake money. None count while paper_confirm is on (a rehearsal), nor while the paper book was made
+    with it on and it is off now: the next paper run starts a new book."""
+    state = records.get_state(cfg["name"]) or {}
+    if cfg.get("paper_confirm") or state.get("confirm"):
+        return 0
+    return records.paper_day_count(cfg["name"], h)
+
+
 def live_checks(cfg, appr, records, strategy, h, plugin):
     rep = records.latest_report(cfg["name"], strategy)
     checks = []
@@ -13,7 +22,7 @@ def live_checks(cfg, appr, records, strategy, h, plugin):
     else:
         checks.append(("backtest passed", rep["passed"], f"report of {rep['created']}: {'PASS' if rep['passed'] else 'FAIL'}"))
     need = int(appr.get("paper_days_required", 20))
-    have = records.paper_day_count(cfg["name"], h)
+    have = paper_days(cfg, records, h)
     checks.append(("paper run", have >= need, f"{have} of {need} days"))
     limit = records.capital_limit(cfg["name"])
     ok = appr.get("client_approved") is True and limit is not None and limit > 0
