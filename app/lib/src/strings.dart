@@ -31,6 +31,11 @@ class Words {
   static const buy = 'কিনুন';
   static const sell = 'বেচুন';
   static const sharesUnit = 'টা শেয়ার';
+  static const coinsUnit = 'কয়েন';
+  static const coinQtyLabel = 'কতটা কয়েন';
+  static const smallestOrder = 'সবচেয়ে ছোট অর্ডারের খরচ';
+  static const withoutFee = 'ফি ধরা হয়নি।';
+  static const badCoinQty = 'সংখ্যাটা ঠিক করে লিখুন (দশমিকের পরে ৬টা পর্যন্ত)';
   static const aboutAmount = 'প্রায়';
   static const lowBalance = 'Low balance';
   static const lowBalanceHelp = 'টাকা কম। চাইলে টাকা যোগ করে কিনতে পারেন, তখন order খুলে জানান।';
@@ -117,7 +122,7 @@ class Words {
   static const cash = 'হাতে নগদ';
   static const holdings = 'হাতে শেয়ার';
   static const companies = 'টা কোম্পানি';
-  static String savedLine(num qty, String price) => '$qtyটা, প্রতিটা $price';
+  static String savedLine(String qty, String price) => '$qty, প্রতিটা $price';
 
   // Tabs and Stop button
   static const tabToday = 'আজ';
@@ -155,7 +160,7 @@ class Words {
   static const inShares = 'মোট মূল্য';
   static const cashLabel = 'নগদ';
   static const noShares = 'হাতে কোনো শেয়ার নেই।';
-  static String boughtAt(num qty, String price) => '$qtyটা, কেনা $price';
+  static String boughtAt(String qty, String price) => '$qty, কেনা $price';
   static const sellFromTomorrow = 'বেচা যাবে কাল থেকে';
   static const profitLabel = 'লাভ বা লোকসান';
   static const beforeFees = 'fee কাটার আগে।';

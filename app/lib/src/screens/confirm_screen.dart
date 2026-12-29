@@ -12,17 +12,24 @@ import 'done_screen.dart';
 const _maxValue = 1000000000;
 final _wholeNumber = RegExp(r'^\d{1,10}$');
 final _decimal = RegExp(r'^\d{1,10}(\.\d{1,4})?$');
+final _coinQty = RegExp(r'^\d{1,10}(\.\d{1,6})?$'); // crypto: up to 6 decimals (docs/API.md)
+final _coinPrice = RegExp(r'^\d{1,10}(\.\d{1,8})?$');
 
-int? _parseQty(String text) {
+num? _parseQty(String text, {required bool coin}) {
   final t = latinDigits(text.trim());
+  if (coin) {
+    if (!_coinQty.hasMatch(t)) return null;
+    final v = num.parse(t); // whole stays an int, a fraction is a double
+    return (v > 0 && v <= _maxValue) ? v : null;
+  }
   if (!_wholeNumber.hasMatch(t)) return null;
   final v = int.parse(t);
   return (v >= 1 && v <= _maxValue) ? v : null;
 }
 
-double? _parsePrice(String text) {
+double? _parsePrice(String text, {required bool coin}) {
   final t = latinDigits(text.trim());
-  if (!_decimal.hasMatch(t)) return null;
+  if (!(coin ? _coinPrice : _decimal).hasMatch(t)) return null;
   final v = double.parse(t);
   return (v > 0 && v <= _maxValue) ? v : null;
 }
@@ -49,9 +56,15 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
   @override
   void initState() {
     super.initState();
-    final planned = o.suggestedQty.toInt();
-    _qty = TextEditingController(text: '${planned < 1 ? 1 : planned}');
-    _price = TextEditingController(text: price(o.lastClose));
+    if (o.isCoin) {
+      // The exact suggested quantity; empty when the bot suggests none, so nothing is guessed.
+      _qty = TextEditingController(text: o.suggestedQty > 0 ? qtyText(o.suggestedQty) : '');
+      _price = TextEditingController(text: coinPrice(o.lastClose));
+    } else {
+      final planned = o.suggestedQty.toInt();
+      _qty = TextEditingController(text: '${planned < 1 ? 1 : planned}');
+      _price = TextEditingController(text: price(o.lastClose));
+    }
     _qty.addListener(_changed);
     _price.addListener(_changed);
   }
@@ -66,24 +79,24 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
   void _changed() => setState(() => _error = null);
 
   void _stepQty(int by) {
-    final now = _parseQty(_qty.text) ?? 1;
+    final now = _parseQty(_qty.text, coin: false) as int? ?? 1;
     _qty.text = '${(now + by).clamp(1, _maxValue)}';
   }
 
   void _stepPrice(int paisa) {
-    final now = ((_parsePrice(_price.text) ?? 0) * 100).round();
+    final now = ((_parsePrice(_price.text, coin: false) ?? 0) * 100).round();
     _price.text = ((now + paisa).clamp(0, _maxValue * 100) / 100).toStringAsFixed(2);
   }
 
   /// The fee, as the server reported it for one share. No fee number is written in the app.
-  double get _feeRatio => (o.isBuy && o.oneShareCost != null && o.lastClose > 0) ? o.oneShareCost! / o.lastClose : 1.0;
+  double get _feeRatio => (o.isBuy && !o.isCoin && o.oneShareCost != null && o.lastClose > 0) ? o.oneShareCost! / o.lastClose : 1.0;
 
   Future<void> _save() async {
     if (_busy) return; // a double tap sends one request
-    final qty = _parseQty(_qty.text);
-    final p = _parsePrice(_price.text);
+    final qty = _parseQty(_qty.text, coin: o.isCoin);
+    final p = _parsePrice(_price.text, coin: o.isCoin);
     if (qty == null) {
-      setState(() => _error = Words.badQty);
+      setState(() => _error = o.isCoin ? Words.badCoinQty : Words.badQty);
       return;
     }
     if (p == null) {
@@ -109,8 +122,8 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final qty = _parseQty(_qty.text);
-    final p = _parsePrice(_price.text);
+    final qty = _parseQty(_qty.text, coin: o.isCoin);
+    final p = _parsePrice(_price.text, coin: o.isCoin);
     final total = (qty != null && p != null) ? qty * p * _feeRatio : null;
     return Scaffold(
       body: SafeArea(
@@ -120,14 +133,14 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
           const Padding(padding: EdgeInsets.fromLTRB(4, 6, 4, 14), child: Text(Words.confirmHelp, style: TextStyle(fontSize: 17, color: Palette.muted))),
           if (widget.paper) const PaperBanner(),
           if (o.newsNotChecked) const NewsNotCheckedNote(),
-          _Stepper(label: Words.priceLabel(o.currency), fieldKey: 'price-field', controller: _price, minusKey: 'price-down', plusKey: 'price-up', minusLabel: Words.priceMinus, plusLabel: Words.pricePlus, onMinus: () => _stepPrice(-10), onPlus: () => _stepPrice(10), decimal: true),
+          _Stepper(steps: !o.isCoin, label: Words.priceLabel(o.currency), fieldKey: 'price-field', controller: _price, minusKey: 'price-down', plusKey: 'price-up', minusLabel: Words.priceMinus, plusLabel: Words.pricePlus, onMinus: () => _stepPrice(-10), onPlus: () => _stepPrice(10), decimal: true),
           const SizedBox(height: 18),
-          _Stepper(label: Words.qtyLabel, fieldKey: 'qty-field', controller: _qty, minusKey: 'qty-down', plusKey: 'qty-up', minusLabel: Words.qtyMinus, plusLabel: Words.qtyPlus, onMinus: () => _stepQty(-1), onPlus: () => _stepQty(1), decimal: false),
+          _Stepper(steps: !o.isCoin, label: o.isCoin ? Words.coinQtyLabel : Words.qtyLabel, fieldKey: 'qty-field', controller: _qty, minusKey: 'qty-down', plusKey: 'qty-up', minusLabel: Words.qtyMinus, plusLabel: Words.qtyPlus, onMinus: () => _stepQty(-1), onPlus: () => _stepQty(1), decimal: o.isCoin),
           const Divider(height: 36, color: Palette.line),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Expanded(child: Text(o.isBuy ? Words.totalCost : Words.totalGet, style: const TextStyle(fontSize: 17))),
             const SizedBox(width: 12),
-            Text(total == null ? '—' : money(o.currency, total), key: const Key('total'), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
+            Text(total == null ? '—' : o.isCoin ? moneyExact(o.currency, total) : money(o.currency, total), key: const Key('total'), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
           ]),
           Padding(padding: const EdgeInsets.only(top: 4), child: Text(_note(qty, total), style: const TextStyle(fontSize: 16, color: Palette.muted))),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 14), child: Text(_error!, key: const Key('confirm-error'), style: const TextStyle(fontSize: 17, color: Palette.danger))),
@@ -138,7 +151,8 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
     );
   }
 
-  String _note(int? qty, double? total) {
+  String _note(num? qty, double? total) {
+    if (o.isCoin) return Words.withoutFee;
     final planned = o.suggestedQty;
     if (qty == null || total == null || planned <= 0) return '';
     if (qty < planned) return Words.fewerShares(planned - qty, sell: !o.isBuy);
@@ -161,6 +175,7 @@ class _Stepper extends StatelessWidget {
     required this.onMinus,
     required this.onPlus,
     required this.decimal,
+    required this.steps,
   });
 
   final String label;
@@ -173,6 +188,7 @@ class _Stepper extends StatelessWidget {
   final VoidCallback onMinus;
   final VoidCallback onPlus;
   final bool decimal;
+  final bool steps; // the plus and minus buttons
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -181,7 +197,7 @@ class _Stepper extends StatelessWidget {
           height: 76,
           decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(16)),
           child: Row(children: [
-            IconButton(key: Key(minusKey), tooltip: minusLabel, iconSize: 28, onPressed: onMinus, icon: const Icon(Icons.remove)),
+            if (steps) IconButton(key: Key(minusKey), tooltip: minusLabel, iconSize: 28, onPressed: onMinus, icon: const Icon(Icons.remove)),
             Expanded(
               child: TextField(
                 key: Key(fieldKey),
@@ -194,7 +210,7 @@ class _Stepper extends StatelessWidget {
                 decoration: const InputDecoration(border: InputBorder.none),
               ),
             ),
-            IconButton(key: Key(plusKey), tooltip: plusLabel, iconSize: 28, onPressed: onPlus, icon: const Icon(Icons.add)),
+            if (steps) IconButton(key: Key(plusKey), tooltip: plusLabel, iconSize: 28, onPressed: onPlus, icon: const Icon(Icons.add)),
           ]),
         ),
       ]);

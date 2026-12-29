@@ -24,6 +24,19 @@ String _group(int n) {
 /// A whole amount with its currency, for example ৳9,940. Rounded to whole money: it is only a guide.
 String money(String currency, num value) => (currency == 'BDT' ? '৳' : '$currency ') + _group(value.round());
 
+/// A quantity: whole shares as they are, coins with up to 6 decimals, never as 1e-6 and without trailing zeros.
+String qtyText(num value) {
+  if (value == value.roundToDouble()) return value.round().toString();
+  return value.toStringAsFixed(6).replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
+/// A coin price: up to 8 decimals (a cheap coin costs far less than 0.01), at least two.
+String coinPrice(num value) => value.toStringAsFixed(8).replaceFirst(RegExp(r'(?<=\.\d\d\d*?)0+$'), '');
+
+/// A price of one share or one coin, with its currency.
+String unitPrice(String currency, num value, {required bool coin}) =>
+    coin ? '$currency ${coinPrice(value)}' : moneyExact(currency, value);
+
 /// A price with two decimals, as the broker shows it.
 String price(num value) => value.toStringAsFixed(2);
 

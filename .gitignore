@@ -11,3 +11,5 @@ config/approvals.json
 records/
 .claude/settings.local.json
 backups/
+# Firebase config of the app: each person puts their own copy here, never in git
+google-services.json

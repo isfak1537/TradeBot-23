@@ -170,7 +170,7 @@ class _AnsweredRow extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
             child: Row(children: [
               Expanded(child: Text('${order.isBuy ? Words.buy : Words.sell}  ${order.symbol}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-              Text('${order.filledQty}', style: const TextStyle(fontSize: 18)),
+              Text(qtyText(order.filledQty), style: const TextStyle(fontSize: 18)),
               const Icon(Icons.chevron_right),
             ]),
           ),
@@ -205,7 +205,7 @@ class _OrderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final guide = order.isBuy ? order.suggestedQty * (order.oneShareCost ?? order.lastClose) : order.suggestedQty * order.lastClose;
+    final guide = order.guide;
     return InkWell(
       key: Key('order-${order.id}'),
       borderRadius: BorderRadius.circular(20),
@@ -217,12 +217,12 @@ class _OrderRow extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(order.isBuy ? Words.buy : Words.sell, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               Text(order.symbol, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, height: 1.15)),
-              Text('${Words.aboutAmount} ${money(order.currency, guide)}', style: const TextStyle(fontSize: 16)),
+              Text('${Words.aboutAmount} ${order.isCoin ? moneyExact(order.currency, guide) : money(order.currency, guide)}', style: const TextStyle(fontSize: 16)),
             ]),
           ),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text('${order.suggestedQty}', style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w700, height: 1)),
-            const Text(Words.sharesUnit, style: TextStyle(fontSize: 16)),
+            Text(qtyText(order.suggestedQty), style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w700, height: 1)),
+            Text(order.isCoin ? Words.coinsUnit : Words.sharesUnit, style: const TextStyle(fontSize: 16)),
           ]),
           const Icon(Icons.chevron_right),
         ]),
@@ -251,7 +251,7 @@ class _LowBalanceCard extends StatelessWidget {
               const Text(Words.lowBalance, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.danger)),
               Text(order.symbol, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
-              if (order.oneShareCost != null) Text('${Words.oneShareCost}: ${moneyExact(order.currency, order.oneShareCost!)}', style: const TextStyle(fontSize: 17)),
+              if (order.oneShareCost != null) Text('${order.isCoin ? Words.smallestOrder : Words.oneShareCost}: ${moneyExact(order.currency, order.oneShareCost!)}', style: const TextStyle(fontSize: 17)),
               if (order.available != null) Text('${Words.available}: ${money(order.currency, order.available!)}', style: const TextStyle(fontSize: 17)),
               const SizedBox(height: 6),
               const Text(Words.lowBalanceHelp, style: TextStyle(fontSize: 15, color: Palette.muted)),
