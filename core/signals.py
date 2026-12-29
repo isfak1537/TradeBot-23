@@ -1,0 +1,68 @@
+"""One row per order shown to the client: its dates and amounts. It reads the book and never changes it."""
+import math
+from datetime import date, datetime, time, timedelta, timezone
+
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def trade_date(cfg, signal_date, now=None):
+    """The first trading weekday after signal_date on which the client can still act at the time `now`.
+    Today counts only before the market opens. Without `now` it is simply the next trading day. Holidays are unknown."""
+    days = cfg.get("trading_days")
+    if not days:
+        raise SystemExit(f"[{cfg['name']}] trading_days is not set in config/markets.json")
+    day = date.fromisoformat(signal_date) + timedelta(days=1)
+    if now is not None:
+        opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
+        local = now.astimezone(opens.tzinfo if opens else timezone.utc)
+        before_open = opens is not None and local.time() < opens.replace(tzinfo=None)
+        day = max(day, local.date() + timedelta(days=0 if before_open else 1))
+    while WEEKDAYS[day.weekday()] not in days:
+        day += timedelta(days=1)
+    return day.isoformat()
+
+
+def _down(x):
+    return math.floor(x * 100 + 1e-6) / 100
+
+
+def _up(x):
+    return math.ceil(x * 100 - 1e-6) / 100
+
+
+def rows(cfg, book, mode, signal_date, orders, low_balance, now=None, state="waiting"):
+    """Rows for the orders and low balance suggestions that the book holds after the close of signal_date."""
+    day = trade_date(cfg, signal_date, now)
+    fee = cfg["fee"]
+    mark = "paper-" if mode == "paper" else ""
+    cash = book.cash  # in paper, what is left for the waiting buys; money from sales not yet filled is not counted
+
+    def row(sym, side, why, qty, close, low=False, available=None, cost=None):
+        return {"id": f"{cfg['name']}-{mark}{day}-{sym}-{side}", "market": cfg["name"], "currency": cfg["currency"],
+                "mode": mode, "signal_date": signal_date, "trade_date": day, "symbol": sym, "side": side,
+                "suggested_qty": qty, "last_close": close, "low_balance": low,
+                "available": None if available is None else _down(available),
+                "one_share_cost": None if cost is None else _up(cost), "state": state,
+                "news_result": "buy" if side == "BUY" else "sell", "needs_confirm": mode == "alert",
+                "reason": why, "news_reason": None, "news_checked": False}
+
+    out = []
+    for o in orders:
+        sym = o["sym"]
+        if o["side"] == "SELL":
+            held = book.positions[sym]
+            out.append(row(sym, "SELL", o["why"], held["qty"], book.last_close.get(sym, held["px"])))
+            continue
+        close = book.last_close[sym]
+        cost = close * (1 + fee)
+        if "amount" in o:  # real book: the book has already reserved this much under the limit
+            available = o["amount"]
+        else:
+            available = max(0.0, min(cfg["slot"] * book.equity_prev, cash))
+        low = available < cost
+        if not low and "amount" not in o:
+            cash -= available
+        out.append(row(sym, "BUY", o["why"], 0 if low else math.floor(available / cost), close, low, available, cost))
+    for x in low_balance:
+        out.append(row(x["sym"], "BUY", x["why"], 0, book.last_close[x["sym"]], True, x["available"], x["cost"]))
+    return out

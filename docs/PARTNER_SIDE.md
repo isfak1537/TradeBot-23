@@ -1,6 +1,6 @@
 # Partner side: server and app (P1 to P7)
 
-Owner: Raian (`raianrunam`). Reviewer and merger: the team lead, Ishfaq (`@isfak1537`).
+Owner: Raian (`raianrunam`). Reviewer: the team lead, Ishfaq (`@isfak1537`).
 Source of truth for the tasks: `docs/AGENT_TASKS.md`. Source of truth for the server contract: `docs/API.md`.
 This file explains the partner side in plain words and keeps a running record. It does not replace those two files.
 Last updated: 2026-12-28.
@@ -26,7 +26,8 @@ The task list, the order, what each task needs and when it is done are in `docs/
 ## How we work together
 
 - The wait points, the workflow for one task and the rules are in `AGENTS.md`, `CONTRIBUTING.md` and `docs/AGENT_TASKS.md`. Read them there.
-- Only Ishfaq merges. Raian reviews Ishfaq's pull requests.
+- Ishfaq merges. Raian may merge his own pull request after Ishfaq approves it. Raian's agent never merges.
+- Raian reviews Ishfaq's pull requests.
 - If a task needs a change in `docs/API.md`, stop and ask Ishfaq. Nobody edits it alone.
 
 ## Setup status of Raian's PC

@@ -103,23 +103,27 @@ New tables:
 
 | Table | Holds |
 | --- | --- |
-| `signals` | One row per order shown to the client, with every order field in `docs/API.md`, `signal_date` and `trade_date` |
+| `signals` | One row per order or low balance suggestion shown to the client, with every order field in `docs/API.md`, `signal_date` and `trade_date` |
 | `news` | One row per news item, with `checked_at`. `symbol` is null for the whole market |
 | `suggestions` | Claude's opinion per signal or held share, with its links |
 | `decisions` | Result, reason and news ids per signal |
 | `confirmations` | Every client answer, in order, never edited |
-| `flags` | `stopped` per market, who changed it and when |
+| `flags` | `stopped` per market, who changed it and when, the undo time, the signals the stop expired, the last resume |
 | `messages` | Outbox: kind, title, body, related signal, created, sent, tries |
-| `devices` | Firebase installation id, platform, last seen |
+| `devices` | Firebase installation id, platform, last seen, `removed_at` |
+| `revoked_tokens` | SHA-256 hash of a logged-out token, when it expires. Never the token |
 | `capital_limits` | Every limit the client set per market, with its time, never edited. The newest row counts |
 | `safety` | Per market: mode, requested mode, the six checks, limits, `stop_value`, `capital_used`, `checked_at` |
 | `runs` | Command, market, start, finish, ok, message |
-| `equity` | Value per market, mode, date, for `with_news` and `without_news` |
+| `equity` | Value per market, book (paper or real), date, with its mode, for `with_news` and `without_news`, cash and start value |
 
-- Signal id: `market-trade_date-SYMBOL-SIDE`. Writing the same signal twice does nothing.
+- Signal id: `market-trade_date-SYMBOL-SIDE`, with `paper` after the market for a paper signal. Writing the same signal twice does nothing.
 - A low balance suggestion is a `signals` row too, with `low_balance` true.
-- DSE and CSE trade Sunday to Thursday. `trade_date` is the next such day. Holidays are unknown, so `trade_date` is only a plan.
-- Write `docs/DATA.md`: each table, who writes it, who reads it. The server writes only `confirmations`, `flags`, `devices`, `capital_limits` and the signal state.
+- DSE and CSE trade Sunday to Thursday and open at 10:00 Dhaka time (`config/markets.json`). `trade_date` is the first such day after `signal_date` on which the client can still act. Holidays are unknown, so `trade_date` is only a plan.
+- The `orders` table gets `ret`, the return of a sale after fees.
+- Write `docs/DATA.md`: each table, who writes it, who reads it.
+- The server may only: change `state`, `filled_qty` and `filled_price` of a signal; add to `confirmations`, `capital_limits` and `revoked_tokens`; add and change `flags` and `devices`; change `sent` and `tries` of `messages`.
+- The bot may also add and change `flags`, and change `news_result`, `news_reason` and `news_checked` of a signal. It has no rights on `revoked_tokens`.
 - `core/gate.py` and the book now take the limit from `capital_limits`. The check itself stays the same: no limit above 0 means no `alert`. Remove `max_capital` from `config/approvals.example.json`. `run.py limit <market> <amount>` lets the lead set it before the app exists.
 
 Done when: the backtest gives the same result as before the move, and tests cover an empty database, migrations run twice, a repeated write, two connections writing at once, a crash in the middle of a run, and the server user's limits.
@@ -135,12 +139,14 @@ Branch `feat/stop-and-outbox`. Files: `core/daily.py`, `core/notify.py`, `run.py
 - Resume also works for `halted`. It clears the flag, sets the peak to the current value and drops old "kill switch" orders. Without a new peak the bot would halt again on the next run. Held shares then follow the normal rules.
 - After a resume, a held share that still meets the sell rule is signalled at the next run.
 - `core/notify.py` writes to `messages` and prints. It sends nothing. The server delivers later.
-- Kinds: `new_order`, `answer_due`, `run_failed`, `loss_limit`, `order_filled`. Titles contain no amounts.
-- Remove all Telegram code, settings and README text.
+- Kinds: `new_order`, `answer_due`, `run_failed`, `loss_limit`, `order_filled`, `warning`, `report`. Only `report` holds amounts; it is never sent to a phone. Titles and bodies of the other kinds contain no amounts and are in simple Bangla.
+- One run writes at most one `new_order` message per market. `run.py remind <market>` writes `answer_due`, at most once per `trade_date`; task L10 starts it at 14:30 Dhaka time on trading days.
+- Orders that a stop expired never fill in the book and never come back, except by an undo within 30 seconds.
+- Remove all code, settings and README text of the old chat sender (see `docs/adr/`).
 - Every `daily` run writes a `runs` row, also when it crashes, and updates the market's `safety` row.
 - The report and every message are written to `messages` in the same transaction as the run, so a crash after the save loses nothing.
 
-Done when: tests cover stop, the 30-second undo, a later resume, a resume from `halted` that does not halt again next day, and a crashing run, and a search for "telegram" finds nothing.
+Done when: tests cover stop, the 30-second undo, a later resume, a resume from `halted` that does not halt again next day, and a crashing run, and nothing outside `docs/adr/` names the old chat service.
 
 ## L6. Broker place holder and fake broker
 
@@ -323,6 +329,7 @@ Branch `feat/push`. Files: `server/`, `app/`, tests. Read the current official F
 - Use the Firebase installation id. The old registration token calls are deprecated.
 - The server sends unsent rows of `messages` and marks them. It retries with a limit, and a row is never sent twice after success.
 - No amounts in a notification. A tap opens the right order.
+- A `messages` row of kind `report` holds amounts and is never sent to a phone.
 - The service-account file path comes from `FIREBASE_CREDENTIALS_FILE`. The file is never in git.
 - iPhone needs an Apple Developer membership for the app, or the web app added to the Home Screen. Ask which phone the client uses before iPhone work.
 

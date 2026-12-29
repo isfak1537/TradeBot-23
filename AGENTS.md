@@ -39,7 +39,8 @@ Read this file, `CONTRIBUTING.md`, `docs/API.md` and your task in `docs/AGENT_TA
 
 ## Git
 
-- Never push to `main`. Never force-push. Never merge or approve a pull request. Only @isfak1537 merges.
+- Never push to `main`. Never force-push. Never merge or approve a pull request. Only @isfak1537 merges, except that
+  the partner may merge the partner's own pull request after @isfak1537 approves it.
 - One task, one branch, one pull request. Start from an up-to-date `main`.
 - Do not edit files outside your task's folders. If you must, say so in the pull request.
 - `docs/API.md` is a contract. If the task needs a change there, stop and ask first.

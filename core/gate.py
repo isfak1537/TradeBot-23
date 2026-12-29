@@ -15,8 +15,14 @@ def live_checks(cfg, appr, records, strategy, h, plugin):
     need = int(appr.get("paper_days_required", 20))
     have = records.paper_day_count(cfg["name"], h)
     checks.append(("paper run", have >= need, f"{have} of {need} days"))
-    ok = appr.get("client_approved") is True and float(appr.get("max_capital", 0)) > 0
-    checks.append(("client approval", ok, "approved with a capital limit" if ok else "client_approved and max_capital not set"))
+    limit = records.capital_limit(cfg["name"])
+    ok = appr.get("client_approved") is True and limit is not None and limit > 0
+    missing = [] if appr.get("client_approved") is True else ["client_approved is not set"]
+    if limit is None:
+        missing.append(f"no capital limit: run python run.py limit {cfg['name']} <amount>")
+        if appr.get("max_capital"):
+            missing.append("max_capital in approvals.json is no longer read")
+    checks.append(("client approval", ok, "approved with a capital limit" if ok else "; ".join(missing)))
     checks.append(("legal opinion", appr.get("legal_ok") is True, "legal_ok is set" if appr.get("legal_ok") is True else "legal_ok not set"))
     ok, why = plugin.live_ready()
     checks.append(("order route and keys", ok, why))

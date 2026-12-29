@@ -11,10 +11,20 @@ What we build and why: `docs/PRD.md`. Why it is built this way: `docs/adr/`.
     python run.py backtest dse        # backtest the market's strategy and save the report
     python run.py checks dse          # show the six live checks and the mode the bot will really use
     python run.py daily dse           # one daily run (after the close) in the configured mode
+    python run.py limit dse 5000      # the lead sets the capital limit, until the app can
+    python run.py stop dse            # silence the signals of one market, or of all: stop all
+    python run.py resume dse          # undo a stop (30 seconds), or start again after a stop or the loss limit
+    python run.py remind dse          # write a reminder for orders that still have no answer
     python -m unittest discover -s tests
 
 The bot needs PostgreSQL 18. Set it up once, with the commands for Mac, Windows and the server, in
 `docs/DATABASE_SETUP.md`.
+
+## Stop
+
+Stop silences buy and sell signals and **sells nothing**. Look after the shares you hold yourself.
+
+Messages for the client are saved in the database and printed. Nothing is sent to a phone yet.
 
 ## Modes (config/markets.json, "mode")
 
@@ -30,11 +40,10 @@ Otherwise the bot falls back to alert if its four checks pass, or to paper, and 
 ## Files
 
 - config/markets.json: market settings (fees, limits, mode)
-- config/approvals.json: edited only by the client
+- config/approvals.json: edited only by the client. The capital limit is not in it; it is in the database
 - config/z_category.txt: Z category codes to exclude
-- PostgreSQL database `tradebot`: reports, orders, paper days, state (see docs/DATABASE_SETUP.md)
+- PostgreSQL database `tradebot`: what each table holds is in docs/DATA.md; setup in docs/DATABASE_SETUP.md
 - core/migrations/: the database tables, as numbered SQL files
-- Telegram: TG_TOKEN and TG_CHAT from the environment or a .tg file (KEY=VALUE lines); never share them
 
 ## Server (for the app)
 
