@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import backtest, config, daily, gate, notify, strategy as strat  # noqa: E402
+from core import backtest, config, daily, gate, news, notify, strategy as strat  # noqa: E402
 from core.records import Records, migrate  # noqa: E402
 
 
@@ -57,7 +57,7 @@ def resume(records, market):
 def main():
     ap = argparse.ArgumentParser(description="Multi-market trading bot")
     ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate", "limit",
-                                        "stop", "resume", "remind"])
+                                        "stop", "resume", "remind", "news"])
     ap.add_argument("market", nargs="?")
     ap.add_argument("amount", nargs="?", help="for limit only")
     a = ap.parse_args()
@@ -98,11 +98,14 @@ def command(a, rec):
             _, plugin, st, h = setup(a.market)
             return config.approvals(a.market), plugin, st, h
 
-        daily.start(config.market(a.market), rec, load)
+        cfg = config.market(a.market)
+        daily.start(cfg, rec, load, news=news.connect(cfg["name"]))
         return
     cfg, plugin, st, h = setup(a.market)
     if a.command == "backtest":
         backtest.print_report(backtest.run(cfg, plugin, st, h, rec))
+    elif a.command == "news":
+        news.recheck(cfg, config.approvals(a.market), plugin, st, h, rec, news.connect(cfg["name"]))
     elif a.command == "checks":
         for name, ok, why in gate.live_checks(cfg, config.approvals(a.market), rec, st.name, h, plugin):
             print(f"[{'PASS' if ok else 'FAIL'}] {name}: {why}")

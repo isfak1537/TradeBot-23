@@ -38,8 +38,8 @@ class Outbox:
             show(line)
         self.lines = []
 
-    def report(self, text):
-        self.add("report", "আজকের রিপোর্ট", text, printed=text)
+    def report(self, text, title="আজকের রিপোর্ট"):
+        self.add("report", title, text, printed=text)
 
     def new_orders(self, count):
         if count:
