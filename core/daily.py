@@ -108,6 +108,17 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     if not data:
         alerts.send("\n".join(lines + ["Data check FAILED: no data received. Bot did nothing today."]))
         return None
+    with records.transaction():
+        text, message = process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines)
+    if message:  # only now is everything saved
+        alerts.send(message)
+    return text
+
+
+def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode, lines):
+    """Run the book over the loaded data and save it. Returns (report, message to send once saved)."""
+    name = cfg["name"].upper()
+    real = mode in ("alert", "live")
     dates = sorted({d for df in data.values() for d in df["date"]})
     latest = dates[-1]
     book_name = "real" if real else "paper"
@@ -119,7 +130,7 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     book = Book(cfg, plugin, state, limit=limit)
     if latest <= book.last_date:
         print(f"[{name}] already processed {book.last_date}; run again after the next close")
-        return None
+        return None, None
     # A new book starts at the newest date. Otherwise every date since the last one is processed, oldest first.
     todo = [d for d in dates if d > book.last_date] if book.last_date else [latest]
     notes = []
@@ -127,8 +138,7 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
         gap = f"The gap is too long: the last processed date is {book.last_date} and the loaded history cannot cover it."
         if real and book.positions:
             held = [f"  {s}: {p['qty']}" for s, p in book.positions.items()]
-            alerts.send("\n".join(lines + [gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held))
-            return None
+            return None, "\n".join(lines + [gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held)
         dropped = [o["sym"] for o in book.pending if o["side"] == "BUY"]
         book.pending = [o for o in book.pending if o["side"] == "SELL"]
         book.k += len(todo) - 1  # those trading days have passed, so held shares are settled
@@ -141,8 +151,7 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     good = [d for d in todo if have[d] >= cfg["min_data_ratio"] * len(universe)]
     bad = [d for d in todo if d not in good]
     if not good:
-        alerts.send("\n".join(lines + [f"Data check FAILED: only {have[d]}/{len(universe)} shares have data for {d}. Bot did nothing today." for d in bad]))
-        return None
+        return None, "\n".join(lines + [f"Data check FAILED: only {have[d]}/{len(universe)} shares have data for {d}. Bot did nothing today." for d in bad])
     last = good[-1]
     frames = {s: strategy.prepare(df).set_index("date") for s, df in data.items()}
     fills, events, unsent = catch_up(book, good, frames, universe, strategy, real)
@@ -185,5 +194,4 @@ def run(cfg, appr, plugin, strategy, h, records, today=None):
     lines += ["", f"Value {cfg['currency']} {eq:,.0f} · cash {book.cash:,.0f} · change {(eq / start_value - 1) * 100:+.2f}%"]
     lines.append("Kill switch: STOPPED" if book.halted else f"Kill switch at {book.peak * (1 - cfg['kill_drawdown']):,.0f}")
     text = "\n".join(lines)
-    alerts.send(text)
-    return text
+    return text, text
