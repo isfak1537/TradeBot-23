@@ -12,6 +12,7 @@ class Words {
   static const wrongLogin = 'নাম বা পাসওয়ার্ড ঠিক নয়।';
   static const tooManyAttempts = 'অনেকবার ভুল হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।';
   static const fillBoth = 'নাম আর পাসওয়ার্ড দুটোই লিখুন।';
+  static const loggedOutNotTold = 'বের হয়েছেন, কিন্তু সার্ভারকে জানানো যায়নি। এই ফোনে আর লগইন নেই।';
   static const sessionExpired = 'লগইনের সময় শেষ। আবার ঢুকুন।';
 
   // Problems

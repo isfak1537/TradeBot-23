@@ -154,6 +154,9 @@ class FakeServer {
   bool throwSocket = false; // true: throw dart:io SocketException, false: http.ClientException
   bool tokenValid = true;
   bool tooMany = false;
+  bool revoked = false; // set by a logout, like the real server cancelling the token
+  Duration? slowLogout;
+  int? failLogoutWith; // answer the logout with this status, for example 500
   String? garbage; // when set, every logged-in answer is this text instead of JSON
   String? failWith; // e.g. 'not_allowed': answer the next confirm/skip with 409
   Duration? slowConfirm;
@@ -221,8 +224,14 @@ class FakeServer {
       }
       return _error(401, 'unauthorized', 'Login required or token no longer valid');
     }
-    if (!tokenValid || r.headers['authorization'] != 'Bearer $goodToken') {
+    if (!tokenValid || revoked || r.headers['authorization'] != 'Bearer $goodToken') {
       return _error(401, 'unauthorized', 'Login required or token no longer valid');
+    }
+    if (r.method == 'POST' && path == '/v1/logout') {
+      if (slowLogout != null) await Future<void>.delayed(slowLogout!);
+      if (failLogoutWith != null) return _error(failLogoutWith!, 'server_error', 'Something broke');
+      revoked = true;
+      return _json({'logged_out': true});
     }
     if (garbage != null) return http.Response(garbage!, 200);
     if (r.method == 'GET' && path == '/v1/home') return _json({'markets': markets});

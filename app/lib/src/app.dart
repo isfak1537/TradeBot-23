@@ -67,12 +67,19 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     }
   }
 
+  bool _loggingOut = false;
+  bool _notTold = false;
+
   Future<void> _logout() async {
-    await widget.api.logout(); // removes the token from the phone
+    if (_loggingOut) return; // a double tap sends one request
+    _loggingOut = true;
+    final told = await widget.api.logout(); // tells the server, and removes the token from the phone either way
+    _loggingOut = false;
     _navigator.currentState?.popUntil((r) => r.isFirst);
     if (mounted) {
       setState(() {
         _expired = false;
+        _notTold = !told;
         _stage = _Stage.loggedOut;
       });
     }
@@ -88,10 +95,11 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
         home: switch (_stage) {
           _Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
           _Stage.loggedOut => LoginScreen(
-              key: ValueKey('login-$_expired'),
-              notice: _expired ? Words.sessionExpired : null,
+              key: ValueKey('login-$_expired-$_notTold'),
+              notice: _expired ? Words.sessionExpired : (_notTold ? Words.loggedOutNotTold : null),
               onLoggedIn: () => setState(() {
                 _expired = false;
+                _notTold = false;
                 _stage = _Stage.loggedIn;
               }),
             ),

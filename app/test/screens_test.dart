@@ -126,12 +126,42 @@ void main() {
       expect(await s.tokens.read(), isNull);
     });
 
-    testWidgets('logout removes the token and shows the login screen', (t) async {
+    testWidgets('logout tells the server, removes the token and shows the login screen without a warning', (t) async {
       final s = await start(t);
       await tap(t, key('logout'));
       expect(find.text(Words.loginButton), findsOneWidget);
       expect(await s.tokens.read(), isNull);
       expect(find.text('DEMOA'), findsNothing);
+      expect(s.server.calls('POST', '/v1/logout').length, 1);
+      expect(find.text(Words.loggedOutNotTold), findsNothing);
+    });
+
+    testWidgets('logout with no connection still leaves, and says the server was not told', (t) async {
+      final s = await start(t);
+      s.server.offline = true;
+      await tap(t, key('logout'));
+      expect(find.text(Words.loginButton), findsOneWidget);
+      expect(await s.tokens.read(), isNull);
+      expect(find.text(Words.loggedOutNotTold), findsOneWidget);
+    });
+
+    testWidgets('a double tap on logout sends one request', (t) async {
+      final s = await start(t, tweak: (s) => s.slowLogout = const Duration(milliseconds: 200));
+      await t.tap(key('logout'));
+      await t.tap(key('logout'), warnIfMissed: false);
+      await t.pumpAndSettle(const Duration(seconds: 1));
+      expect(s.server.calls('POST', '/v1/logout').length, 1);
+    });
+
+    testWidgets('after logout the old token is no longer good, and a new login works', (t) async {
+      final s = await start(t);
+      await tap(t, key('logout'));
+      expect(s.server.revoked, isTrue);
+      s.server.revoked = false; // a new login gives a new token on the real server
+      await t.enterText(key('username'), goodUser);
+      await t.enterText(key('password'), goodPassword);
+      await tap(t, key('login-button'));
+      expect(find.text(Words.mainTitle(2)), findsOneWidget);
     });
   });
 

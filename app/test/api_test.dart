@@ -178,10 +178,49 @@ void main() {
       expect(await s.tokens.read(), goodToken);
     });
 
-    test('logout removes the token and sends nothing to the server', () async {
+    test('logout tells the server once, with the token and no body, then removes the token', () async {
       final s = setup(token: goodToken);
-      await s.api.logout();
+      expect(await s.api.logout(), isTrue);
+      final sent = s.server.calls('POST', '/v1/logout').single;
+      expect(sent.headers['authorization'], 'Bearer $goodToken');
+      expect(sent.body, isEmpty);
+      expect(s.server.seen.length, 1);
       expect(await s.tokens.read(), isNull);
+      expect(s.server.revoked, isTrue);
+    });
+
+    test('logout with no connection still removes the token and says the server was not told', () async {
+      final s = setup(token: goodToken);
+      s.server.offline = true;
+      expect(await s.api.logout(), isFalse);
+      expect(await s.tokens.read(), isNull);
+    });
+
+    test('logout when the server breaks (500) still removes the token and says the server was not told', () async {
+      final s = setup(token: goodToken);
+      s.server.failLogoutWith = 500;
+      expect(await s.api.logout(), isFalse);
+      expect(await s.tokens.read(), isNull);
+    });
+
+    test('logout when the server is too slow gives up after its short time and still removes the token', () async {
+      final server = FakeServer()..slowLogout = const Duration(seconds: 2);
+      final tokens = MemoryTokenStore(goodToken);
+      final api = ApiClient(baseUrl: base, client: server.client, tokens: tokens, logoutTimeout: const Duration(milliseconds: 50));
+      expect(await api.logout(), isFalse);
+      expect(await tokens.read(), isNull);
+    });
+
+    test('logout of a token the server already refuses counts as told, and the token is removed', () async {
+      final s = setup(token: goodToken);
+      s.server.tokenValid = false;
+      expect(await s.api.logout(), isTrue);
+      expect(await s.tokens.read(), isNull);
+    });
+
+    test('logout with no token stored sends nothing', () async {
+      final s = setup();
+      expect(await s.api.logout(), isTrue);
       expect(s.server.seen, isEmpty);
     });
 
