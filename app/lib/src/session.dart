@@ -26,6 +26,9 @@ class Session {
   /// Goes up by one each time the app comes back to the front. Main listens and asks the server again.
   final ValueNotifier<int> resumes = ValueNotifier<int>(0);
 
+  /// True while Logout waits for the server. Main shows a spinner and switches the button off.
+  final ValueNotifier<bool> loggingOut = ValueNotifier<bool>(false);
+
   /// Called when the server says the login is no longer valid. The app goes back to the login screen.
   final VoidCallback onExpired;
 }

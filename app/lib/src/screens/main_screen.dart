@@ -92,7 +92,17 @@ class _MainScreenState extends State<MainScreen> {
             Expanded(child: Text(Words.dateLine(session.now()), style: const TextStyle(fontSize: 17, color: Palette.muted))),
             IconButton(key: const Key('refresh'), tooltip: Words.refresh, onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh)),
             const StopButton(),
-            IconButton(key: const Key('logout'), tooltip: Words.logout, onPressed: widget.onLogout, icon: const Icon(Icons.logout)),
+            ValueListenableBuilder<bool>(
+              valueListenable: session.loggingOut,
+              builder: (context, waiting, _) => IconButton(
+                key: const Key('logout'),
+                tooltip: Words.logout,
+                onPressed: waiting ? null : widget.onLogout,
+                icon: waiting
+                    ? const SizedBox(key: Key('logout-waiting'), width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+                    : const Icon(Icons.logout),
+              ),
+            ),
           ]),
           if (_loading) const Padding(padding: EdgeInsets.only(top: 80), child: Center(child: CircularProgressIndicator())),
           if (_problem != null) Padding(padding: const EdgeInsets.only(top: 60), child: ProblemBox(problem: _problem!, onRetry: _load)),

@@ -170,6 +170,7 @@ class ApiClient {
   /// Logs out: tells the server to cancel this token (`POST /v1/logout`, no body), then removes the token from the
   /// phone. The token is removed whatever the answer, so the client can always leave. Returns true when the server
   /// was told (or had already refused the token), false when it could not be told (no connection, too slow, 5xx).
+  /// `logoutTimeout` is the most it waits in all.
   Future<bool> logout() async {
     final token = await tokens.read();
     if (token == null) return true; // nothing to cancel
@@ -177,7 +178,8 @@ class ApiClient {
     try {
       final request = http.Request('POST', _uri(['v1', 'logout']))
         ..headers.addAll({'Accept': 'application/json', 'Authorization': 'Bearer $token'});
-      final response = await http.Response.fromStream(await _http.send(request).timeout(logoutTimeout)).timeout(logoutTimeout);
+      // One time limit for the whole call, the answer and its body together.
+      final response = await Future<http.Response>(() async => http.Response.fromStream(await _http.send(request))).timeout(logoutTimeout);
       // 200 = cancelled. 401 = the server already refuses this token, so nothing is left to cancel.
       told = response.statusCode == 200 || response.statusCode == 401;
     } catch (_) {

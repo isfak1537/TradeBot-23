@@ -145,6 +145,19 @@ void main() {
       expect(find.text(Words.loggedOutNotTold), findsOneWidget);
     });
 
+    testWidgets('while logout waits for the server the button is off and a spinner shows, then the login screen comes', (t) async {
+      await start(t, tweak: (s) => s.slowLogout = const Duration(milliseconds: 300));
+      expect(key('logout-waiting'), findsNothing);
+      await t.tap(key('logout'));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(key('logout-waiting'), findsOneWidget);
+      expect(t.widget<IconButton>(key('logout')).onPressed, isNull);
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      expect(find.text(Words.loginButton), findsOneWidget);
+      expect(key('logout-waiting'), findsNothing);
+    });
+
     testWidgets('a double tap on logout sends one request', (t) async {
       final s = await start(t, tweak: (s) => s.slowLogout = const Duration(milliseconds: 200));
       await t.tap(key('logout'));
