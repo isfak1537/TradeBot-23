@@ -73,8 +73,10 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   Future<void> _logout() async {
     if (_loggingOut) return; // a double tap sends one request
     _loggingOut = true;
+    _session.loggingOut.value = true;
     final told = await widget.api.logout(); // tells the server, and removes the token from the phone either way
     _loggingOut = false;
+    _session.loggingOut.value = false;
     _navigator.currentState?.popUntil((r) => r.isFirst);
     if (mounted) {
       setState(() {

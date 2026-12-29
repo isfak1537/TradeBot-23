@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:tradebot_app/src/api.dart';
 import 'package:tradebot_app/src/config.dart';
 import 'package:tradebot_app/src/links.dart';
@@ -211,6 +214,15 @@ void main() {
       expect(await tokens.read(), isNull);
     });
 
+    test('logout has one time limit for the whole call, not one for the answer and one for its body', () async {
+      // The answer starts after 150 ms and its body ends after 150 ms more: 300 ms in all. With a limit of 200 ms
+      // the call must give up. Two separate limits of 200 ms would each pass and wait the full 300 ms.
+      final tokens = MemoryTokenStore(goodToken);
+      final api = ApiClient(baseUrl: base, client: _SlowBodyClient(), tokens: tokens, logoutTimeout: const Duration(milliseconds: 200));
+      expect(await api.logout(), isFalse);
+      expect(await tokens.read(), isNull);
+    });
+
     test('logout of a token the server already refuses counts as told, and the token is removed', () async {
       final s = setup(token: goodToken);
       s.server.tokenValid = false;
@@ -319,4 +331,14 @@ void main() {
       }
     });
   });
+}
+
+/// An answer whose start and whose body both come slowly.
+class _SlowBodyClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    final body = Future<List<int>>.delayed(const Duration(milliseconds: 150), () => utf8.encode('{"logged_out": true}')).asStream();
+    return http.StreamedResponse(body, 200, headers: {'content-type': 'application/json'});
+  }
 }
