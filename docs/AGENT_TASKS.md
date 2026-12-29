@@ -356,6 +356,9 @@ Crypto prices, `qty_decimals`, `orders.qty` as `numeric`, the UTC day, the cront
 
 ### Part B: the executor and broker fills
 
+Built, with `FakeBroker` only; see `docs/DATA.md` (Broker orders). Also decided by the lead: a market can name its `zone`
+(`us`: America/New_York) for every day and hour; `settle_days` is 1 for `us`; the repair command is `run.py repair`.
+
 When and at what price:
 
 - A new command `run.py execute <market>`. It sends on the trade date, in the first 60 minutes after the open. Nothing is

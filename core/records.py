@@ -549,12 +549,18 @@ class Records:
 
     # ---- orders that the bot sends to a broker itself (core/executor.py)
 
-    def try_lock_executor(self, market):
-        """One executor per market. The lock ends with unlock_executor, or with the connection if the process dies."""
-        return self.db.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (f"tradebot-executor:{market}",)).fetchone()[0]
+    def lock_market(self, market, wait=False):
+        """One run at a time changes the books or the orders of a market: execute, daily, news and repair. The lock ends
+        with unlock_market, or with the connection if the process dies. Returns False when it is taken and wait is off."""
+        key = f":tradebot-market:{market}"
+        if wait:
+            self.db.execute("SELECT pg_advisory_lock(hashtext(current_schema() || %s))", (key,))
+            return True
+        return self.db.execute("SELECT pg_try_advisory_lock(hashtext(current_schema() || %s))", (key,)).fetchone()[0]
 
-    def unlock_executor(self, market):
-        self.db.execute("SELECT pg_advisory_unlock(hashtext(%s))", (f"tradebot-executor:{market}",))
+    def unlock_market(self, market):
+        if not self.db.closed:  # a closed connection has given the lock back
+            self.db.execute("SELECT pg_advisory_unlock(hashtext(current_schema() || %s))", (f":tradebot-market:{market}",))
 
     def _rows(self, query, values):
         with self.db.cursor(row_factory=dict_row) as cur:
@@ -567,6 +573,13 @@ class Records:
 
     def broker_fills(self, market, mode):
         return self._rows("SELECT * FROM broker_orders WHERE market=%s AND mode=%s AND filled_qty > 0", (market, mode))
+
+    def broker_rows(self, market, modes):
+        """What the broker has filled, as the signal rows that a book takes (Book.take)."""
+        return self._rows("SELECT s.id, s.symbol, s.side, s.trade_date, s.reason, s.mode, 'filled' AS state, "
+                          "b.filled_qty, b.filled_price FROM broker_orders b JOIN signals s ON s.id = b.client_order_id "
+                          'WHERE b.market=%s AND b.mode = ANY(%s) AND b.filled_qty > 0 ORDER BY s.trade_date, s.id COLLATE "C"',
+                          (market, modes))
 
     def add_broker_order(self, client_order_id, market, mode, symbol, side, qty, limit_price):
         """Save an order before it is sent. Returns it, or None when this signal already has one."""

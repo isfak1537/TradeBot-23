@@ -17,6 +17,7 @@ One file for each decision that shapes how the system is built: why we had to de
 | [0011](0011-binance-prices-own-fake-money.md) | Binance prices and our own fake money for crypto | Accepted |
 | [0012](0012-stop-silences-both-sides.md) | Stop silences buy and sell signals | Accepted, to be looked at again before real money |
 | [0013](0013-one-server-machine.md) | Bot, database and server on one machine | Proposed, to be decided in task P7 |
+| [0014](0014-broker-fills-feed-the-book.md) | What feeds a book depends on the market, not on the mode | Accepted |
 
 ## Rules
 

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import backtest, backup, config, daily, gate, news, notify, restart, watchdog  # noqa: E402
+from core import backtest, backup, config, daily, executor, gate, news, notify, repair, restart, watchdog  # noqa: E402
 from core import strategy as strat  # noqa: E402
 from core.records import Records, migrate  # noqa: E402
 
@@ -37,14 +37,29 @@ def set_limit(records, market, text):
 
 
 def stop(records, market):
-    """market is one market or "all"."""
-    for name in config.markets() if market == "all" else [config.market(market)["name"]]:
+    """market is one market or "all". Every market is stopped first; then open broker orders are cancelled."""
+    names = config.markets() if market == "all" else [config.market(market)["name"]]
+    for name in names:
         now = datetime.now(timezone.utc)
         undo = records.stop(name, "lead", now) > now  # not so when it was stopped long ago
         print(f"{name}: {'stopped' if undo else 'already stopped'}. No buy and no sell signal. "
               "Nothing is sold: look after the shares held.")
         if undo:
             print(f"  Undo within 30 seconds: python run.py resume {name}")
+    for name in names:
+        if records.unfinished_orders(name):
+            cancel_open(records, name)
+
+
+def cancel_open(records, market):
+    """After the 30 seconds in which a stop can be undone, the executor cancels what is open at the broker."""
+    print(f"{market}: orders are open at the broker; they are cancelled after the 30 seconds. Do not close this.")
+    try:
+        cfg, plugin, st, h = setup(market)
+        executor.run(cfg, config.approvals(market), plugin, st, h, records, plugin.broker(), wait=True)
+    except (Exception, SystemExit) as e:  # the other markets still get their turn
+        print(f"{market}: the open orders could not be cancelled now ({type(e).__name__}). "
+              "The next `run.py execute` tries again; look at the broker.")
 
 
 def resume(records, market):
@@ -75,6 +90,8 @@ def parse_holdings(lines):
 
 def restart_market(records, market):
     cfg, plugin, _, _ = setup(market)
+    if plugin.has_broker:
+        raise SystemExit(f"[{market.upper()}] the broker's fills feed this book. Use: python run.py repair {market}")
     print("Enter the shares the client really holds, one per line: SYMBOL SHARES AVERAGE_PRICE. An empty line ends.")
     entries = parse_holdings(iter(input, ""))
 
@@ -90,7 +107,7 @@ def main():
     ap = argparse.ArgumentParser(description="Multi-market trading bot")
     ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate", "limit",
                                         "stop", "resume", "remind", "news", "restart",
-                                        "watchdog", "backup"])
+                                        "watchdog", "backup", "execute", "repair"])
     ap.add_argument("market", nargs="?")
     ap.add_argument("amount", nargs="?", help="for limit only")
     a = ap.parse_args()
@@ -144,8 +161,16 @@ def command(a, rec):
         cfg = config.market(a.market)
         daily.start(cfg, rec, load, news=news.connect(cfg["name"]))
         return
+    if a.command == "execute":
+        cfg = config.market(a.market)
+        if cfg.get("mode", "off") == "off" and not rec.unfinished_orders(cfg["name"]):
+            return  # cron calls this every few minutes
     cfg, plugin, st, h = setup(a.market)
-    if a.command == "backtest":
+    if a.command == "execute":
+        executor.run(cfg, config.approvals(a.market), plugin, st, h, rec, plugin.broker())
+    elif a.command == "repair":
+        repair.run(cfg, plugin, rec, input)
+    elif a.command == "backtest":
         backtest.print_report(backtest.run(cfg, plugin, st, h, rec))
     elif a.command == "news":
         news.recheck(cfg, config.approvals(a.market), plugin, st, h, rec, news.connect(cfg["name"]))
