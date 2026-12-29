@@ -40,6 +40,9 @@ class ProblemBox extends StatelessWidget {
         Problem.noConnection => Words.noConnection,
         Problem.notAllowed => Words.notAllowed,
         Problem.notFound => Words.orderNotFound,
+        Problem.wrongPassword => Words.wrongPassword,
+        Problem.undoOver => Words.undoTooLate,
+        Problem.tooManyAttempts => Words.tooManyAttempts,
         Problem.server => Words.serverProblem,
       };
 

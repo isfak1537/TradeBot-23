@@ -35,5 +35,10 @@ String dhakaTime(String iso) {
   return '${Words.dayMonth(t)} $h:$m';
 }
 
-/// An exact price with its currency, for example ৳540.15.
-String moneyExact(String currency, num value) => (currency == 'BDT' ? '৳' : '$currency ') + price(value);
+/// An exact amount with its currency, with thousands marks, for example ৳540.15 or ৳5,000.00.
+String moneyExact(String currency, num value) {
+  final exact = price(value.abs());
+  final dot = exact.indexOf('.');
+  final whole = _group(int.parse(exact.substring(0, dot)));
+  return (currency == 'BDT' ? '৳' : '$currency ') + (value < 0 ? '-' : '') + whole + exact.substring(dot);
+}

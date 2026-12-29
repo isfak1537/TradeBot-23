@@ -1,18 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'links.dart';
 import 'screens/login_screen.dart';
-import 'screens/main_screen.dart';
+import 'shell.dart';
 import 'session.dart';
 import 'strings.dart';
 import 'theme.dart';
 
 /// The whole app. It opens Main when a login token is stored, and Login when not.
 class TradeBotApp extends StatefulWidget {
-  const TradeBotApp({super.key, required this.api, this.now});
+  const TradeBotApp({super.key, required this.api, this.now, this.linkOpener = openInBrowser});
 
   final ApiClient api;
   final DateTime Function()? now;
+  final LinkOpener linkOpener;
 
   @override
   State<TradeBotApp> createState() => _TradeBotAppState();
@@ -24,7 +26,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
   _Stage _stage = _Stage.starting;
   bool _expired = false;
-  late final Session _session = Session(api: widget.api, now: widget.now ?? DateTime.now, onExpired: _expire);
+  late final Session _session = Session(api: widget.api, now: widget.now ?? DateTime.now, onExpired: _expire, linkOpener: widget.linkOpener);
 
   @override
   void initState() {
@@ -101,7 +103,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
                 _stage = _Stage.loggedIn;
               }),
             ),
-          _Stage.loggedIn => MainScreen(onLogout: _logout),
+          _Stage.loggedIn => HomeShell(onLogout: _logout),
         },
       );
 }

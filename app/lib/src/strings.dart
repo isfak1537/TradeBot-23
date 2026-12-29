@@ -114,6 +114,145 @@ class Words {
   static const companies = 'টা কোম্পানি';
   static String savedLine(num qty, String price) => '$qtyটা, প্রতিটা $price';
 
+  // Tabs and Stop button
+  static const tabToday = 'আজ';
+  static const tabShares = 'শেয়ার';
+  static const tabResult = 'ফলাফল';
+  static const tabSafety = 'নিরাপত্তা';
+  static const stopButton = 'থামান';
+  static const wrongPassword = 'পাসওয়ার্ড ঠিক নয়।';
+  static const noItems = 'এখানে এখন কিছু নেই।';
+
+  // Stop and Resume
+  static const askStopTitle = 'সব থামাবেন?';
+  static const noNewOrders = 'নতুন order আসবে না';
+  static const waitingOrdersCancelled = 'অপেক্ষায় থাকা order বাতিল হবে।';
+  static const sharesStayYours = 'হাতের শেয়ার আপনারই থাকবে';
+  static const botSellsNothing = 'Bot আর বেচতে বলবে না, দেখভাল আপনার।';
+  static const doStop = 'হ্যাঁ, থামান';
+  static const stoppedTitle = 'সব থেমে গেছে';
+  static const ordersCancelled = 'অপেক্ষায় থাকা order-ও বাতিল।';
+  static const needPasswordToResume = 'আবার চালু করতে password লাগবে';
+  static const phoneInOtherHands = 'ফোন অন্য কারও হাতে গেলেও তিনি চালু করতে পারবেন না।';
+  static const undoHelp = 'ভুলে চাপলে 30 সেকেন্ড পর্যন্ত ফেরানো যায়।';
+  static const undoStop = 'থামানো বাতিল করুন';
+  static const undoTooLate = 'ফেরানোর সময় শেষ। password দিয়ে চালু করুন।';
+  static const resumeButton = 'আবার চালু করুন';
+  static const haltedTitle = 'ক্ষতির সীমায় পৌঁছে bot নিজে থেমেছে';
+  static const nowValue = 'এখনকার মূল্য';
+  static const stopsBelow = 'এর নিচে নামলে সব থামে';
+  static String lossLimitRestarts(String pct) => 'চালু করলে $pct% ক্ষতির সীমা আজকের মূল্য থেকে নতুন করে গোনা হবে।';
+  static const allRunning = 'সব চালু আছে';
+  static const stoppedIn = 'থেমে আছে';
+
+  // Shares
+  static const sharesTitle = 'হাতের শেয়ার';
+  static const inShares = 'মোট মূল্য';
+  static const cashLabel = 'নগদ';
+  static const noShares = 'হাতে কোনো শেয়ার নেই।';
+  static String boughtAt(num qty, String price) => '$qtyটা, কেনা $price';
+  static const sellFromTomorrow = 'বেচা যাবে কাল থেকে';
+  static const profitLabel = 'লাভ বা লোকসান';
+  static const beforeFees = 'fee কাটার আগে।';
+  static const priceNow = 'এখনকার দাম';
+  static const lastClosePrice = 'শেষ বন্ধের দাম';
+  static const boughtPrice = 'কেনা দাম';
+  static const boughtOn = 'কেনা হয়েছে';
+  static const youHold = 'হাতে আছে';
+  static const countUnit = 'টা';
+  static const shareNews = 'এই শেয়ারের খবর';
+
+  // News
+  static const newsTitle = 'খবর';
+  static const openNews = 'সব খবর দেখুন';
+  static const marketNews = 'পুরো বাজারের খবর';
+  static const sharesNews = 'শেয়ারের খবর';
+  static const readSource = 'মূল খবর পড়ুন';
+  static const linkFailed = 'লিংকটা খোলা গেল না।';
+  static String direction(String d) => switch (d) {
+        'good' => 'ভালো খবর',
+        'bad' => 'খারাপ খবর',
+        _ => 'নিরপেক্ষ',
+      };
+  static String event(String e) => switch (e) {
+        'trading_halt' => 'লেনদেন বন্ধ',
+        'z_category' => 'Z category',
+        'regulator_action' => 'নিয়ন্ত্রকের পদক্ষেপ',
+        'audit_problem' => 'অডিটে সমস্যা',
+        'default_or_fraud' => 'ঋণখেলাপি বা জালিয়াতি',
+        'earnings' => 'আয়ের হিসাব',
+        'dividend' => 'লভ্যাংশ',
+        'ownership_change' => 'মালিকানা বদল',
+        'price_sensitive' => 'দামে প্রভাব ফেলার খবর',
+        'policy_or_economy' => 'নীতি বা অর্থনীতি',
+        'market_move' => 'বাজারের নড়াচড়া',
+        _ => 'অন্য খবর',
+      };
+
+  // Claude's opinion
+  static const claudeLabel = 'Claude-এর মত, ভুল হতে পারে';
+  static const claudeNote = 'Claude খবর পড়ে লিখেছে। Order বদলানোর ক্ষমতা তার নেই।';
+  static String stance(String s) => switch (s) {
+        'caution' => 'সাবধান',
+        'favourable' => 'ভালো',
+        _ => 'নিরপেক্ষ',
+      };
+
+  // Result
+  static const resultTitle = 'পরীক্ষার ফল';
+  static const strategyFailed = 'এই কৌশল এখনো পুরোনো দামের পরীক্ষায় পাস করেনি।';
+  static const strategyPassed = 'এই কৌশল পুরোনো দামের পরীক্ষায় পাস করেছে।';
+  static const startValue = 'শুরুর মূল্য';
+  static const changeLabel = 'বদল';
+  static const tradesLabel = 'কেনাবেচা';
+  static const winsLabel = 'লাভে শেষ';
+  static const biggestFall = 'সবচেয়ে বড় পতন';
+  static const withNews = 'খবর সহ';
+  static const withoutNews = 'খবর ছাড়া';
+  static String paperDaysLine(int done, int need) => 'নকল টাকায় $done/$need দিন';
+  static const noCurve = 'এখনো দেখানোর মতো হিসাব নেই।';
+
+  // Safety
+  static const safetyTitle = 'নিরাপত্তা';
+  static const botCannotOrder = 'Bot নিজে order দিতে পারবে না';
+  static String checksDone(int ok, int all) => '$allটা শর্তের $okটা পূরণ হয়েছে।';
+  static const modeIs = 'এখন চলছে';
+  static const modeAsked = 'চাওয়া হয়েছে';
+  static String check(String id) => switch (id) {
+        'backtest' => 'পুরোনো দামে পরীক্ষা',
+        'paper_run' => 'নকল টাকায় পরীক্ষা',
+        'client_approval' => 'আপনার লিখিত অনুমতি',
+        'legal_opinion' => 'আইনজীবীর মত',
+        'order_route' => 'Broker-এর order লাইন',
+        'limits_armed' => 'ক্ষতির সীমা বসানো',
+        _ => id,
+      };
+  static const checkOk = 'ঠিক আছে';
+  static const checkNotYet = 'বাকি';
+  static const lossLimit = 'ক্ষতির সীমা';
+  static String dailyLoss(String pct) => 'এক দিনে $pct%';
+  static const dailyLossHelp = 'কমলে সেদিন কেনা বন্ধ';
+  static String totalLoss(String pct) => 'মোট $pct%';
+  static const cannotChangeLimit = 'ক্ষতির সীমা app থেকে বদলানো যায় না।';
+
+  // Capital limit
+  static const capitalTitle = 'টাকার সীমা';
+  static const capitalHelp = 'Bot এই বাজারে সর্বোচ্চ এত টাকা ব্যবহার করবে।';
+  static const capitalNotSet = 'এখনো বসানো হয়নি';
+  static const capitalUsed = 'এখন ব্যবহার হয়েছে';
+  static const changeCapital = 'সীমা বদলান';
+  static const newLimit = 'নতুন সীমা';
+  static const showReview = 'দেখুন';
+  static const reviewTitle = 'ঠিক আছে তো?';
+  static const oldLimit = 'এখন';
+  static const nextRunNote = 'পরের bot চলায় নতুন সীমা কাজ করবে।';
+  static const lowerSellsNothing = 'সীমা কমালে কিছু বেচা হবে না, শুধু নতুন কেনা থামবে।';
+  static const yesChange = 'হ্যাঁ, বদলান';
+  static const noGoBack = 'না, ফিরে যান';
+  static const limitChanged = 'সীমা বদলেছে';
+  static const badAmount = 'টাকার অঙ্ক শূন্যের বেশি একটা সংখ্যা হতে হবে।';
+  static const enterPassword = 'password লিখুন';
+
   // Dates
   static const _days = ['সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার', 'রবিবার'];
   static const _months = [
