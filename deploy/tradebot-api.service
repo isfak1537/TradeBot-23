@@ -1,0 +1,26 @@
+# TradeBot-23 API server. Steps: docs/DEPLOY.md. Copy to /etc/systemd/system/tradebot-api.service
+[Unit]
+Description=TradeBot-23 API server
+Wants=network-online.target
+After=network-online.target postgresql.service
+StartLimitIntervalSec=0
+
+[Service]
+# A user of its own, without sudo. It cannot change the code it runs and cannot see the bot's home folder.
+User=tradebot-api
+Group=tradebot-api
+WorkingDirectory=/opt/tradebot-api
+# The settings and keys. Written by a person on the server, readable by root only. Names: deploy/api.env.example
+EnvironmentFile=/etc/tradebot/api.env
+Environment=PGPASSFILE=/var/lib/tradebot-api/.pgpass
+# 127.0.0.1 only: Caddy is the only way in. The client's address is taken from Caddy's header and from nobody else's.
+ExecStart=/opt/tradebot-api/.venv/bin/python -m uvicorn server.app:create_app_from_env --factory --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
