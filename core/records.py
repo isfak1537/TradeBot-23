@@ -1,4 +1,5 @@
 """All storage, in PostgreSQL. SQL lives only here and in core/migrations/."""
+import hashlib
 import json
 import os
 import re
@@ -261,6 +262,10 @@ class Records:
             return [plain(r) for r in cur]
 
     def set_capital_limit(self, market, amount, set_by="lead"):
+        if set_by == "client":
+            # The app's server may insert only market and max_capital. The database writes 'client' itself.
+            self.db.execute("INSERT INTO capital_limits (market, max_capital) VALUES (%s,%s)", (market, numeric(amount)))
+            return
         self.db.execute("INSERT INTO capital_limits (market, max_capital, set_by) VALUES (%s,%s,%s)",
                         (market, numeric(amount), set_by))
 
@@ -525,3 +530,73 @@ class Records:
                         "ON CONFLICT (market, kind) DO UPDATE SET symbols = excluded.symbols, since = "
                         "CASE WHEN broker_blocks.symbols = '{}' THEN now() ELSE broker_blocks.since END",
                         (market, kind, list(symbols)))
+
+    # ---- For the app's server (task P5). It connects as tradebot_server and may only do what docs/DATA.md allows.
+
+    def last_daily_run(self, market):
+        """The newest `daily` run of a market, or None. A news check is not a run with new prices, so it never counts.
+        A run that has not finished is not ok."""
+        rows = self._rows("SELECT started, finished, ok, message FROM runs WHERE market=%s AND command = 'daily' "
+                          "ORDER BY id DESC LIMIT 1", (market,))
+        if not rows:
+            return None
+        return dict(rows[0], ok=bool(rows[0]["ok"]))
+
+    def decision(self, signal_id):
+        """{result, reason, news_ids} of a signal, or None."""
+        rows = self._rows("SELECT result, reason, news_ids FROM decisions WHERE signal_id=%s", (signal_id,))
+        return rows[0] if rows else None
+
+    def newest_suggestion(self, signal_id):
+        """Claude's newest opinion on a signal, {stance, text, urls}, or None."""
+        rows = self._rows("SELECT stance, text, urls FROM suggestions WHERE signal_id=%s ORDER BY id DESC LIMIT 1",
+                          (signal_id,))
+        return rows[0] if rows else None
+
+    def news_by_ids(self, ids):
+        return self._rows("SELECT id, symbol, headline, event, direction, url, published FROM news WHERE id = ANY(%s) "
+                          "ORDER BY id", (list(ids),))
+
+    def latest_skip(self, signal_id):
+        """The reason the client gave with the newest skip of this signal, or None."""
+        row = self.db.execute("SELECT reason FROM confirmations WHERE signal_id=%s AND answer = 'skipped' "
+                              "ORDER BY id DESC LIMIT 1", (signal_id,)).fetchone()
+        return row[0] if row else None
+
+    def answer(self, signal_id, answer, qty=None, price=None, reason=None, check=None):
+        """The client's answer ('placed', 'filled' or 'skipped'). The signal row is locked first, because the bot may
+        expire a waiting order at this very moment. check(row) sees the locked row and may raise to refuse. The answer
+        and the change of the signal are saved together, or not at all. A skip clears quantity and price, also after
+        a fill ('I did not buy it after all'). Returns the signal row, or None when there is no such signal."""
+        with self.db.transaction():
+            rows = self._rows("SELECT * FROM signals WHERE id=%s FOR UPDATE", (signal_id,))
+            if not rows:
+                return None
+            if check is not None:
+                check(rows[0])
+            filled = answer == "filled"
+            self.db.execute("INSERT INTO confirmations (signal_id, answer, qty, price, reason) VALUES (%s,%s,%s,%s,%s)",
+                            (signal_id, answer, numeric(qty) if filled else None, numeric(price) if filled else None,
+                             reason))
+            self.db.execute("UPDATE signals SET state=%s, filled_qty=%s, filled_price=%s WHERE id=%s",
+                            (answer, numeric(qty) if filled else 0, numeric(price) if filled else None, signal_id))
+            return self.signal(signal_id)
+
+    def register_device(self, installation_id, platform):
+        """A phone for notifications. The same phone again changes nothing but its time, and a removed one is alive again."""
+        self.db.execute("INSERT INTO devices (installation_id, platform) VALUES (%s,%s) ON CONFLICT (installation_id) "
+                        "DO UPDATE SET platform = excluded.platform, last_seen = now(), removed_at = NULL",
+                        (installation_id, platform))
+        return True
+
+    @staticmethod
+    def _token_hash(token):
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()  # lowercase hex; the token itself is never saved
+
+    def revoke_token(self, token, expires_at):
+        self.db.execute("INSERT INTO revoked_tokens (token_hash, expires_at) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                        (self._token_hash(token), expires_at))
+
+    def token_revoked(self, token):
+        return self.db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash=%s",
+                               (self._token_hash(token),)).fetchone() is not None
