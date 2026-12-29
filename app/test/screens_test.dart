@@ -281,10 +281,10 @@ void main() {
       expect(await s.tokens.read(), isNull);
     });
 
-    testWidgets('Main asks for waiting orders only and never sends anything else', (t) async {
+    testWidgets('Main asks for waiting and filled orders only and never sends anything else', (t) async {
       final s = await start(t);
       expect(s.server.seen.every((x) => x.method == 'GET'), isTrue);
-      expect(s.server.calls('GET', '/v1/orders').single.query, {'state': 'waiting'});
+      expect(s.server.calls('GET', '/v1/orders').map((x) => x.query).toList(), [{'state': 'waiting'}, {'state': 'filled'}]);
     });
   });
 
@@ -592,7 +592,7 @@ void main() {
       s.server.orders = s.server.orders.where((o) => o['id'] != idA).toList();
       final before = s.server.calls('GET', '/v1/orders').length;
       await leaveAndComeBack(t);
-      expect(s.server.calls('GET', '/v1/orders').length, before + 1);
+      expect(s.server.calls('GET', '/v1/orders').length, before + 2); // waiting and filled
       expect(find.text('DEMOA'), findsNothing);
     });
 
@@ -1330,6 +1330,58 @@ void main() {
       await tap(t, find.byIcon(Icons.chevron_left));
       expect(s.server.calls('GET', '/v1/safety').length, greaterThan(before));
       expect(t.widget<Text>(key('capital-now')).data, '৳7,500');
+    });
+  });
+
+  group('answered orders on Main: where "I did not buy or sell" starts', () {
+    void filledA(FakeServer srv) {
+      final o = srv.orders.firstWhere((o) => o['id'] == idA);
+      o['state'] = 'filled';
+      o['filled_qty'] = 20;
+      o['filled_price'] = 64.5;
+    }
+
+    testWidgets('a filled order is listed after a fresh load, and opens the button', (t) async {
+      final s = await start(t, tweak: filledA);
+      expect(find.text(Words.answeredTitle), findsOneWidget);
+      expect(s.server.calls('GET', '/v1/orders').any((r) => r.query['state'] == 'filled'), isTrue);
+      await tap(t, key('answered-$idA'));
+      expect(key('order-undo-fill'), findsOneWidget);
+    });
+
+    testWidgets('nothing is listed when no order is filled', (t) async {
+      await start(t);
+      expect(find.text(Words.answeredTitle), findsNothing);
+    });
+
+    testWidgets('an order the bot sends itself, and a skipped one, are not listed', (t) async {
+      await start(t, tweak: (srv) {
+        filledA(srv);
+        srv.orders.firstWhere((o) => o['id'] == idA)['needs_confirm'] = false;
+        srv.orders.firstWhere((o) => o['id'] == idSell)['state'] = 'skipped';
+      });
+      expect(key('answered-$idA'), findsNothing);
+      expect(key('answered-$idSell'), findsNothing);
+      expect(find.text(Words.answeredTitle), findsNothing);
+    });
+
+    testWidgets('after "I did not buy" the order leaves the list', (t) async {
+      await start(t, tweak: filledA);
+      await tap(t, key('answered-$idA'));
+      await tap(t, key('order-undo-fill'));
+      await tap(t, key('undo-fill-yes'));
+      expect(key('answered-$idA'), findsNothing);
+      expect(find.text(Words.answeredTitle), findsNothing);
+    });
+
+    testWidgets('a tap outside the question does not close it', (t) async {
+      final s = await start(t, tweak: filledA);
+      await tap(t, key('answered-$idA'));
+      await tap(t, key('order-undo-fill'));
+      await t.tapAt(const Offset(5, 5));
+      await t.pumpAndSettle();
+      expect(find.text(Words.undoFillAsk), findsOneWidget);
+      expect(s.server.calls('POST', '/v1/orders/$idA/skip'), isEmpty);
     });
   });
 

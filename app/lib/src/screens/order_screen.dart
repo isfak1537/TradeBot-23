@@ -137,7 +137,7 @@ class _OrderScreenState extends State<OrderScreen> {
         OutlinedButton(
           key: const Key('order-undo-fill'),
           onPressed: () async {
-            final done = await showDialog<bool>(context: context, builder: (_) => _UndoFillDialog(orderId: o.id));
+            final done = await showDialog<bool>(context: context, barrierDismissible: false, builder: (_) => _UndoFillDialog(orderId: o.id));
             if (done == true && mounted) Navigator.of(context).popUntil((r) => r.isFirst); // Main asks the server again
           },
           child: Text(o.isBuy ? Words.notBought : Words.notSold),
