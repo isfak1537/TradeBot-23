@@ -1,8 +1,10 @@
 """Login: password check, signed tokens that last 8 hours, and the lock after repeated failures."""
 import hmac
+import secrets
 import threading
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 import jwt
 from argon2 import PasswordHasher
@@ -40,24 +42,59 @@ def credentials_ok(settings: Settings, username: str, password: str) -> bool:
 
 def issue_token(settings: Settings, now: datetime) -> tuple[str, datetime]:
     expires = now + TOKEN_LIFETIME
-    payload = {"sub": settings.username, "iat": int(now.timestamp()), "exp": int(expires.timestamp())}
+    # "jti" is a random id for this one token. Two logins in the same second would otherwise give the same token,
+    # and logging out one phone would log out the other.
+    payload = {"sub": settings.username, "iat": int(now.timestamp()), "exp": int(expires.timestamp()),
+               "jti": secrets.token_urlsafe(16)}
     return jwt.encode(payload, settings.login_secret, algorithm="HS256"), expires
 
 
-def token_ok(settings: Settings, token: str, now: datetime) -> bool:
+def token_claims(settings: Settings, token: str, now: datetime, revoked: "Optional[RevokedTokens]" = None):
+    """The token's claims when it is good, else None. Good = signed by us, not expired, not logged out."""
     try:
         claims = jwt.decode(
             token,
             settings.login_secret,
             algorithms=["HS256"],  # a token that says "alg: none" is refused
-            options={"require": ["exp", "iat", "sub"], "verify_exp": False, "verify_iat": False},
+            options={"require": ["exp", "iat", "sub", "jti"], "verify_exp": False, "verify_iat": False},
         )
     except jwt.PyJWTError:
-        return False
+        return None
     if not hmac.compare_digest(str(claims.get("sub", "")).encode("utf-8"), settings.username.encode("utf-8")):
-        return False
+        return None
     # Expiry is checked against our own clock so tests can move time.
-    return now.timestamp() < claims["exp"]
+    if not now.timestamp() < claims["exp"]:
+        return None
+    if revoked is not None and revoked.contains(str(claims["jti"])):
+        return None
+    return claims
+
+
+def token_ok(settings: Settings, token: str, now: datetime, revoked: "Optional[RevokedTokens]" = None) -> bool:
+    return token_claims(settings, token, now, revoked) is not None
+
+
+class RevokedTokens:
+    """Ids of tokens that were logged out. Kept in memory only: a server restart forgets them (P5 moves this to the
+    database). An id is kept only until its own token would have expired anyway, so the list stays small."""
+
+    def __init__(self):
+        self._until: dict[str, datetime] = {}
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._until)
+
+    def revoke(self, jti: str, expires: datetime, now: datetime) -> None:
+        with self._lock:
+            for k in [k for k, t in self._until.items() if t <= now]:
+                del self._until[k]
+            self._until[jti] = expires
+
+    def contains(self, jti: str) -> bool:
+        with self._lock:
+            return jti in self._until
 
 
 class LoginLimiter:

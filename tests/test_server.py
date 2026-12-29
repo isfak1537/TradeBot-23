@@ -642,10 +642,71 @@ class TestErrorsAndRoutes(AppCase):
 
     def test_paths_that_are_not_in_the_contract_do_not_exist(self):
         h = self.auth()
-        for method, path in (("POST", "/v1/logout"), ("GET", "/v1/admin"), ("POST", "/v1/mode"), ("POST", "/v1/api-key"),
+        for method, path in (("GET", "/v1/admin"), ("POST", "/v1/mode"), ("POST", "/v1/api-key"),
                              ("POST", "/v1/loss-limit"), ("PUT", "/v1/capital-limit")):
             with self.subTest(path=path):
                 self.assertIn(self.client.request(method, path, headers=h).status_code, (404, 405))
+
+
+class TestLogout(AppCase):
+    def bearer(self, token):
+        return {"Authorization": f"Bearer {token}"}
+
+    def test_logout_answers_and_the_old_token_gets_401_everywhere(self):
+        token = self.token()
+        r = self.client.post("/v1/logout", headers=self.bearer(token))
+        self.assertEqual((r.status_code, r.json()), (200, {"logged_out": True}))
+        for method, path in (("GET", "/v1/home"), ("GET", "/v1/orders"), ("GET", "/v1/positions"),
+                             ("POST", "/v1/logout"), ("GET", "/v1/news")):
+            with self.subTest(path=path):
+                self.assert_error(self.client.request(method, path, headers=self.bearer(token)), 401, "unauthorized")
+
+    def test_a_new_login_works_after_logout(self):
+        old = self.token()
+        self.client.post("/v1/logout", headers=self.bearer(old))
+        new = self.token()
+        self.assertEqual(self.client.get("/v1/home", headers=self.bearer(new)).status_code, 200)
+        self.assertEqual(self.client.get("/v1/home", headers=self.bearer(old)).status_code, 401)
+
+    def test_logout_needs_a_token(self):
+        self.assert_error(self.client.post("/v1/logout"), 401, "unauthorized")
+        self.assert_error(self.client.post("/v1/logout", headers=self.bearer("junk")), 401, "unauthorized")
+
+    def test_logout_needs_no_body(self):
+        r = self.client.post("/v1/logout", headers=self.bearer(self.token()))
+        self.assertEqual(r.status_code, 200)
+
+    def test_logging_out_one_phone_keeps_the_other_logged_in(self):
+        # Same second, same user: the two tokens must still be different tokens.
+        phone_a, phone_b = self.token(), self.token()
+        self.assertNotEqual(phone_a, phone_b)
+        self.client.post("/v1/logout", headers=self.bearer(phone_a))
+        self.assertEqual(self.client.get("/v1/home", headers=self.bearer(phone_a)).status_code, 401)
+        self.assertEqual(self.client.get("/v1/home", headers=self.bearer(phone_b)).status_code, 200)
+
+    def test_parallel_logouts_of_one_token_leave_it_revoked_and_never_crash(self):
+        token = self.token()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            codes = list(pool.map(lambda _: self.client.post("/v1/logout", headers=self.bearer(token)).status_code,
+                                  range(16)))
+        self.assertGreaterEqual(codes.count(200), 1)
+        self.assertEqual(self.client.get("/v1/home", headers=self.bearer(token)).status_code, 401)
+        self.assertTrue(all(c in (200, 401) for c in codes))
+
+    def test_a_token_without_an_id_is_refused(self):
+        now = int(self.clock().timestamp())
+        old_style = jwt.encode({"sub": USER, "iat": now, "exp": now + 3600}, SECRET, algorithm="HS256")
+        self.assert_error(self.client.get("/v1/home", headers=self.bearer(old_style)), 401, "unauthorized")
+
+    def test_the_revoked_list_forgets_a_token_after_its_own_expiry(self):
+        revoked = auth.RevokedTokens()
+        t = self.clock()
+        revoked.revoke("a", t + timedelta(hours=8), t)
+        self.assertTrue(revoked.contains("a"))
+        revoked.revoke("b", t + timedelta(hours=16), t + timedelta(hours=9))
+        self.assertFalse(revoked.contains("a"))
+        self.assertTrue(revoked.contains("b"))
+        self.assertEqual(len(revoked), 1)
 
 
 class ListHandler(logging.Handler):

@@ -63,6 +63,14 @@ No login. Returns no private data.
 {"token": "example-token", "expires_at": "2026-12-28T23:00:00+06:00"}
 ```
 
+### POST /v1/logout
+
+Needs the token. No body. It cancels only the token that sent the request: a login on another phone keeps working. After this, the same token gets 401 on every path. A new login gives a new token.
+
+```json
+{"logged_out": true}
+```
+
 ### GET /v1/home
 
 `last_run.ok` is `false` when the bot failed. The app must show `last_run.finished_at` so old data never looks new.
