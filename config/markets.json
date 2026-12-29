@@ -76,5 +76,30 @@
                 "LINKUSDT", "DOTUSDT", "LTCUSDT", "BCHUSDT", "UNIUSDT", "ATOMUSDT", "XLMUSDT", "ETCUSDT", "NEARUSDT",
                 "FILUSDT", "APTUSDT"]
   },
-  "us": {"plugin": "global_stocks", "mode": "off", "paper_confirm": false, "trading_days": ["mon", "tue", "wed", "thu", "fri"], "_note": "week 3"}
+  "us": {
+    "plugin": "global_stocks",
+    "currency": "USD",
+    "trading_days": ["mon", "tue", "wed", "thu", "fri"],
+    "_time": "Days and hours are New York time, with summer time; trading days and hours come from Alpaca's calendar",
+    "zone": "America/New_York",
+    "mode": "off",
+    "paper_confirm": false,
+    "strategy": "sma_20_50",
+    "fee": 0.001,
+    "slot": 0.10,
+    "max_positions": 10,
+    "kill_drawdown": 0.20,
+    "daily_loss_limit": 0.05,
+    "start_cash": 100000,
+    "history_start": "2022-01-01",
+    "universe_size": 30,
+    "select_days": 60,
+    "split": 0.7,
+    "min_data_ratio": 0.8,
+    "symbols": ["AAPL", "MSFT", "NVDA", "AVGO", "ORCL", "CRM", "AMD", "CSCO", "ADBE", "QCOM", "TXN", "GOOGL",
+                "META", "NFLX", "DIS", "CMCSA", "VZ", "TMUS", "AMZN", "TSLA", "HD", "MCD", "NKE", "LOW",
+                "SBUX", "WMT", "PG", "KO", "PEP", "COST", "UNH", "JNJ", "LLY", "ABBV", "MRK", "PFE",
+                "TMO", "ABT", "JPM", "BAC", "WFC", "GS", "V", "MA", "AXP", "CAT", "BA", "HON",
+                "GE", "UNP", "UPS", "DE", "XOM", "CVX", "COP", "NEE", "LIN", "AMT", "PLD", "APD"]
+  }
 }

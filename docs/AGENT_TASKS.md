@@ -412,6 +412,9 @@ When the broker cannot be read, or differs:
 
 ### Part C: Alpaca
 
+Built and tested against a fake Alpaca only; see `docs/DATA.md` (US shares). The points under "Not confirmed" below stay
+open until a human runs `broker-check us`.
+
 - The only trading address is `https://paper-api.alpaca.markets`. `https://data.alpaca.markets` is for prices only. Plain
   `httpx`, no SDK. Headers `APCA-API-KEY-ID` and `APCA-API-SECRET-KEY`.
 - Prices: `/v2/stocks/bars`, `feed=sip`, `adjustment=split,dividend`, only finished days, all pages. **If Alpaca refuses

@@ -494,6 +494,8 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         records.put_state(cfg["name"], dict(twin.book.state(), seen_resume=twin.marker), "nonews")
     lines.insert(1, f"Prices of {last} · data check {have[last]}/{len(universe)}")
     lines += notes
+    if plugin.report_note:
+        lines.append(plugin.report_note)
     if s.switched:
         lines.append(f"A new paper book was started with {cfg['currency']} {cfg['start_cash']:,.0f}, because paper_confirm was "
                      f"switched {'on' if book.confirm else 'off'}. Waiting orders of the old book expired.")
