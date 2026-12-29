@@ -13,7 +13,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | Table | Holds | Written by | Read by |
 | --- | --- | --- | --- |
 | `reports` | Backtest reports | bot | bot, server |
-| `state` | The paper book (`dse`) and the real book (`dse:real`) | bot | bot, server |
+| `state` | The paper book (`dse`), the real book (`dse:real`) and the paper book without news (`dse:nonews`) | bot | bot, server |
 | `paper_days` | One row per counted day on fake money | bot | bot, server |
 | `orders` | Fills in the books, with `ret`, the return of a sale after fees | bot | bot, server |
 | `broker_orders` | Orders the bot sends to a broker itself, one per signal | bot (`core/executor.py`) | bot only |
@@ -23,9 +23,9 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `capital_limits` | Every capital limit, with its time and who set it. The newest row counts | server (`client`), `run.py limit` (`lead`) | bot, server |
 | `confirmations` | Every answer of the client, in order, never changed | server (later, P5) | bot, server |
 | `flags` | Stopped per market, the undo time, the signals the stop expired, the last resume | `run.py stop` and `resume`; server (later, P5) | bot, server |
-| `news` | One row per news item. `symbol` is null for the whole market | bot (later, L7) | server, bot |
-| `suggestions` | Claude's opinion on a signal or a held share, with links | bot (later, L7) | server, bot |
-| `decisions` | Result, reason and news ids per signal | bot (later, L7) | server, bot |
+| `news` | One row per news item. `symbol` is null for the whole market | bot | server, bot |
+| `suggestions` | Claude's opinion on a signal or a held share, with links | bot | server, bot |
+| `decisions` | Result, reason and news ids per signal | bot | server, bot |
 | `messages` | Messages for the client, and every daily report | bot; server changes only `sent`, `tries` (P6) | server, bot |
 | `devices` | Phones that get notifications. `removed_at` marks a dead one | server (later, P5 and P6) | server, bot |
 | `revoked_tokens` | SHA-256 hashes of logged-out tokens, in lowercase hex, never a token | server (later) | server only |
@@ -40,7 +40,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   the end, then `-3` and so on, and the old row stays `expired`. If it is `waiting`, it is kept as it is. If the client
   answered it (`placed`, `filled` or `skipped`), it is not issued again.
 - `trade_date` is the first trading day after `signal_date` on which the client can still act. Today counts only if the
-  run started before the market opened. `trading_days` and `opens` are in `config/markets.json`. Holidays are unknown.
+  run is saved before the market opens; the news step comes first, so a run that passes the opening gives the next day. `trading_days` and `opens` are in `config/markets.json`. Holidays are unknown.
   In paper the date is only what the app shows: it changes no fill.
 - Orders from the newest price date are saved as `waiting`, also when the bot runs late. Real-book signals from missed
   days are saved as `expired`. Paper signals from missed days were never shown and are not saved.
@@ -57,7 +57,28 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - Until task L8 the real book still assumes that an unanswered order was filled.
 - `available` is the most the bot allows for the order. In paper, waiting buys share the cash in their order, and money
   from a sale that is not filled yet is not counted. So a paper low balance buy can still be filled.
-- `needs_confirm` is true only in `alert`. Until task L7, `news_result` is `buy` or `sell` and `news_checked` is false.
+- `needs_confirm` is true only in `alert`. `news_result` and `news_checked` come from the news step (see News).
+
+## News
+
+- `run.py daily` asks Claude after a dry run of the book and before the transaction that saves it. Without
+  `ANTHROPIC_API_KEY`, or for a market without sites in `config/news.json`, no call is made and nothing counts as
+  checked.
+- A buy that was not checked is `warn` in paper. In `alert` and `live` it is the market's `news_unchecked` value, and
+  `block` while that is not set. Severe bad news of the last 7 days blocks, also when today's check failed.
+- A blocked buy keeps its row in state `waiting` and leaves the book. It is not reminded and never sent to a broker.
+- A saved news item is never made milder by reading the same link again. News of the whole market never blocks.
+- `decisions.news_ids` holds the news of the share and of the whole market.
+- A `waiting` row that a later run keeps takes a new result only when it is stricter. A row that is `block` never has a
+  pending buy in the book.
+- A suggestion is dropped when it holds a number, a word for money, a forecast, a promise, an order to buy or sell, or a
+  number written as a word. The word list is in `core/news.py`. A word list cannot catch everything, so the app must
+  always label a suggestion as Claude's opinion that can be wrong.
+- `run.py news <market>` checks waiting buys and held shares again. A result only gets stricter. A `placed` row is not
+  changed; severe news gives a warning message. In paper a buy is not changed once its market has opened.
+- The book `<market>:nonews` is the paper book without news. It sends nothing. It fills `equity.without_news`; in the
+  real book both columns hold the same value. It starts as a copy of the paper book whenever the two are not at the same
+  date. No news checked means equal curves, which says nothing about whether news helps.
 
 ## Stop and resume
 
@@ -96,6 +117,8 @@ Only for a market with a broker connection. DSE and CSE have none, and nothing c
 - A run writes its messages in the same transaction as its books. A failed run is recorded in a transaction of its own,
   with the kind of error only, never its text.
 - A `runs` row without `finished` is still running, or did not end well.
+- `runs.command` is `daily` or `news`. `last_run` in `/v1/home` comes only from the newest `daily` row, because a news
+  check brings no new prices.
 
 ## Where the fields of docs/API.md come from
 

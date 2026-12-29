@@ -209,7 +209,23 @@ Rule, in this order:
 - Keep a second paper book without news and save both values in `equity`.
 - `run.py news <market>` checks waiting buys and held shares again. New severe news on a waiting buy changes it to `block` and writes a message.
 
-Done when: tests cover every row above, an invented link, a fake host, old news, no key and a failed search. No test uses the network. The human then runs it once with a real key and checks 10 shares by hand.
+Also, decided by the lead:
+
+- No fallback model: a refusal means "not checked". Changing the model needs only `config/news.json`.
+- The daily report holds the number of calls, searches, input tokens and output tokens of the run.
+- A request that is wrong in itself (400, 401, 403, 404) stops all further calls. The report names the kind of error, and the refused site if the error does. The key, the headers and the raw error text are never printed or saved.
+- Saved severe bad news of the last 7 days blocks a buy also when today's check fails. Reading a link again never makes it milder.
+- The dry run that finds the shares writes nothing. The trade date is worked out after the news step.
+- The book without news follows the same stop, resume, missed days, long gap and loss limit rules as the paper book.
+- `daily`, `news` and later `restart` lock a market's books, so none overwrites another.
+
+Done when: tests cover every row above, an invented link, a fake host, old news, no key and a failed search. No test uses the network.
+
+**For the human, with a real key, before the 20-day fake-money run** (there is no key yet, so none of this is done):
+
+- [ ] Run it once and check 10 shares by hand.
+- [ ] Check that the search returns pages from `dse.com.bd`. The exchange's sites refuse plain requests, so this is not proven.
+- [ ] Write down the cost of a run: calls, searches and tokens from the daily report, and the money in the Claude Console.
 
 ## L8. Client's answer changes the holdings
 
@@ -227,6 +243,23 @@ Problem: the book assumes every order fills at the next open. In `alert` the cli
 - `filled` on a low balance suggestion adds the shares to the book. If they cost more than the book's cash, the difference is money the client added: cash becomes 0, and `funded`, the peak and the previous value rise by that amount, so it counts neither as profit nor as loss. There is no new buy while the money put in is above `max_capital`.
 - Refuse a sell above the shares held, and a quantity or price of 0 or less. If shares are not settled yet, say so in the signal.
 - `run.py restart <market>`: after a gap that is too long, the lead enters the shares the client really holds, and the real book continues from the newest date.
+
+Also, decided by the lead. Where this differs from the lines above, this wins.
+
+- A buy that is `block` can still be reported `filled`, also when the block came after the purchase. `placed` stays refused. `docs/API.md` changes for this point only; `server/` and `app/` are the partner's.
+- One read-only function in `core/` gives holdings and cash with the client's answers, for task P5 to call.
+- `placed` without `filled` when the bot handles the next price date counts as not bought and not sold. A later `filled` corrects the book. `run.py remind` covers `placed` orders without a result, also in `paper_confirm`, with the fake money label.
+- When the book is halted, its sells are shown again every trading day until reported sold (real book, and paper with `paper_confirm`).
+- A late or changed answer moves the previous value by the full correction. An answer never lowers the peak, so an answer can never loosen the total loss limit. The only exception is the removal of added money below.
+- Every buy that costs more than the cash follows the added money rule: normal, low balance, `block` and late ones. Cash never goes below 0.
+- `taken[id]` also keeps how much money that answer added. When a corrected answer lowers the cost, that money is taken out of cash, `funded`, the peak and the previous value again. A corrected typing mistake leaves the book exactly as if it had never been made: test a wrong quantity and a wrong price, also while the book is below its peak.
+- In `paper` with `paper_confirm`, added money raises the start value too, or the results show a false profit.
+- A `placed` buy without a result is not a holding. Until it is answered there is no new buy signal for that share, and its amount and place stay reserved in cash, `max_capital` and `max_positions`. The report lists it as waiting for a result. Sells are not held back.
+- Real fills also reach the `orders` table, with `ret` for a sell, because `/v1/results` reads trades from there. A corrected answer updates its row. Two signals for the same share, side and date must not hide each other.
+- A refused answer gives one message, not one every day.
+- `run.py daily` twice, and a crash between two runs, take the same answer in once.
+- While `paper_confirm` is on, the book without news does not run: `equity` gets the same value in both columns, and the book starts again as a fresh copy when `paper_confirm` is off.
+- `run.py restart` takes the same lock on the market's books as `daily` and `news`.
 
 Done when: tests cover each line, and `paper` without `paper_confirm` and the backtest give the same results as before.
 
@@ -329,6 +362,7 @@ Branch `feat/api-database`. Files: `server/`, tests. Read `docs/DATA.md` first.
 
 - `TRADEBOT_DATA=real` uses the bot's database through `core/records.py`. Do not write SQL in `server/`.
 - The server connects with its own database user from `API_DATABASE_URL` and writes only what `docs/DATA.md` allows. It never changes the book.
+- `last_run` in `/v1/home` comes only from the newest `daily` row of `runs`, not from a `news` row: a news check brings no new prices.
 
 Done when: the same tests pass on `FakeStore` and on the local test database.
 
