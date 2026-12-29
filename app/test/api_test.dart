@@ -271,6 +271,17 @@ void main() {
       expect(await s.tokens.read(), goodToken);
     });
 
+    test('skip without a reason sends an empty body, and the order comes back with nothing filled', () async {
+      final s = setup(token: goodToken);
+      final o = s.server.orders.firstWhere((o) => o['id'] == 'dse-2026-12-29-DEMOA-BUY');
+      o['state'] = 'filled';
+      o['filled_qty'] = 20;
+      o['filled_price'] = 64.5;
+      final order = await s.api.skip('dse-2026-12-29-DEMOA-BUY');
+      expect(s.server.calls('POST', '/v1/orders/dse-2026-12-29-DEMOA-BUY/skip').single.json, <String, dynamic>{});
+      expect((order.state, order.filledQty, order.filledPrice), ('skipped', 0, null));
+    });
+
     test('resume with no password is the undo, and it is refused late without logging out', () async {
       final s = setup(token: goodToken);
       await s.api.resume('dse');

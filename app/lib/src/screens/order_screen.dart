@@ -126,7 +126,26 @@ class _OrderScreenState extends State<OrderScreen> {
     ];
   }
 
+  List<Widget> _filled(Order o) => [
+        _Note(Words.alreadyAnswered),
+        if (o.filledPrice != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+            child: Text('${o.filledQty}${Words.countUnit} × ${moneyExact(o.currency, o.filledPrice!)}', key: const Key('filled-line'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+          ),
+        const SizedBox(height: 14),
+        OutlinedButton(
+          key: const Key('order-undo-fill'),
+          onPressed: () async {
+            final done = await showDialog<bool>(context: context, builder: (_) => _UndoFillDialog(orderId: o.id));
+            if (done == true && mounted) Navigator.of(context).popUntil((r) => r.isFirst); // Main asks the server again
+          },
+          child: Text(o.isBuy ? Words.notBought : Words.notSold),
+        ),
+      ];
+
   List<Widget> _actions(Order o) {
+    if (o.state == 'filled' && o.needsConfirm) return _filled(o);
     if (o.blocked) return [_Note(Words.blockedNote)];
     if (!o.needsConfirm) return [_Note(Words.botSendsNote)];
     if (o.state != 'waiting') return [_Note(Words.alreadyAnswered)];
@@ -144,6 +163,51 @@ class _OrderScreenState extends State<OrderScreen> {
       ),
     ];
   }
+}
+
+/// A filled order shows the answer, and the client may take it back: "I did not actually buy or sell".
+class _UndoFillDialog extends StatefulWidget {
+  const _UndoFillDialog({required this.orderId});
+
+  final String orderId;
+
+  @override
+  State<_UndoFillDialog> createState() => _UndoFillDialogState();
+}
+
+class _UndoFillDialogState extends State<_UndoFillDialog> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _yes() async {
+    if (_busy) return; // a double tap sends one request
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final api = SessionScope.of(context).api;
+    final saved = await guard(context, () => api.skip(widget.orderId), (problem) {
+      if (mounted) setState(() => _error = ProblemBox.text(problem));
+    });
+    if (!mounted) return;
+    if (saved == null) {
+      setState(() => _busy = false);
+      return;
+    }
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text(Words.undoFillAsk, style: TextStyle(fontSize: 18)),
+          if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, key: const Key('undo-fill-error'), style: const TextStyle(fontSize: 16, color: Palette.danger))),
+        ]),
+        actions: [
+          TextButton(key: const Key('undo-fill-no'), onPressed: _busy ? null : () => Navigator.of(context).pop(false), child: const Text(Words.noGoBack)),
+          FilledButton(key: const Key('undo-fill-yes'), onPressed: _busy ? null : _yes, child: Text(_busy ? '…' : Words.undoFillYes)),
+        ],
+      );
 }
 
 class _Fact extends StatelessWidget {

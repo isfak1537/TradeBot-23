@@ -187,9 +187,11 @@ class FakeStore(Store):
             o = self._find(order_id)
             if o is None:
                 return None
-            if o["news_result"] == "block" or not o["needs_confirm"] or o["state"] == "rejected":
+            if not o["needs_confirm"] or o["state"] == "rejected":
                 raise NotAllowed("This order cannot be confirmed")
             if state == "placed":
+                if o["news_result"] == "block":
+                    raise NotAllowed("This order is blocked by news and cannot be placed")  # `filled` is still allowed
                 if o["state"] in ("filled", "skipped", "expired"):
                     raise NotAllowed("This order is already closed")
                 o["state"] = "placed"
@@ -205,10 +207,10 @@ class FakeStore(Store):
             o = self._find(order_id)
             if o is None:
                 return None
-            if not o["needs_confirm"] or o["state"] in ("filled", "rejected"):
+            if not o["needs_confirm"] or o["state"] == "rejected":
                 raise NotAllowed("This order cannot be skipped")
-            o["state"] = "skipped"
-            o["skip_reason"] = reason
+            # On a filled order this means "I did not buy or sell": nothing is filled any more.
+            o.update(state="skipped", filled_qty=0, filled_price=None, skip_reason=reason)
             return dict(o)
 
     def stop(self, market):
