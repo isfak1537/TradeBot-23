@@ -22,6 +22,7 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   List<MarketHome>? _markets;
   List<Order>? _orders;
+  List<Order>? _answered;
   Problem? _problem;
   bool _loading = true;
   int _ticket = 0; // the newest load wins, so a slow old answer can never replace a newer one
@@ -61,9 +62,10 @@ class _MainScreenState extends State<MainScreen> {
       _problem = null;
       _markets = null;
       _orders = null;
+      _answered = null;
     });
     final api = SessionScope.of(context).api;
-    final result = await guard(context, () async => (await api.home(), await api.orders(state: 'waiting')), (p) {
+    final result = await guard(context, () async => (await api.home(), await api.orders(state: 'waiting'), await api.orders(state: 'filled')), (p) {
       if (mounted && ticket == _ticket) setState(() => _problem = p);
     });
     if (!mounted || ticket != _ticket) return;
@@ -72,6 +74,8 @@ class _MainScreenState extends State<MainScreen> {
       if (result != null) {
         _markets = result.$1;
         _orders = result.$2;
+        // Only the client's own answers can be taken back. Newest day first, and a short list.
+        _answered = ([for (final o in result.$3) if (o.needsConfirm) o]..sort((a, b) => b.tradeDate.compareTo(a.tradeDate))).take(10).toList();
       }
     });
   }
@@ -106,13 +110,13 @@ class _MainScreenState extends State<MainScreen> {
           ]),
           if (_loading) const Padding(padding: EdgeInsets.only(top: 80), child: Center(child: CircularProgressIndicator())),
           if (_problem != null) Padding(padding: const EdgeInsets.only(top: 60), child: ProblemBox(problem: _problem!, onRetry: _load)),
-          if (_markets != null && _orders != null) ..._content(_markets!, _orders!),
+          if (_markets != null && _orders != null) ..._content(_markets!, _orders!, _answered ?? const []),
         ])),
       ),
     );
   }
 
-  List<Widget> _content(List<MarketHome> markets, List<Order> orders) {
+  List<Widget> _content(List<MarketHome> markets, List<Order> orders, List<Order> answered) {
     final answerable = orders.where((o) => o.canAnswer && !o.lowBalance).toList();
     final low = orders.where((o) => o.canAnswer && o.lowBalance).toList();
     final blocked = orders.where((o) => o.state == 'waiting' && o.blocked).toList();
@@ -132,6 +136,10 @@ class _MainScreenState extends State<MainScreen> {
         const Padding(padding: EdgeInsets.fromLTRB(4, 20, 4, 6), child: Text(Words.blockedTitle, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
         for (final o in blocked) _BlockedRow(order: o, onTap: () => _open(o)),
       ],
+      if (answered.isNotEmpty) ...[
+        const Padding(padding: EdgeInsets.fromLTRB(4, 20, 4, 6), child: Text(Words.answeredTitle, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+        for (final o in answered) _AnsweredRow(order: o, onTap: () => _open(o)),
+      ],
       const SizedBox(height: 12),
       OutlinedButton(
         key: const Key('open-news'),
@@ -142,6 +150,32 @@ class _MainScreenState extends State<MainScreen> {
       for (final m in markets) _MarketRow(market: m),
     ];
   }
+}
+
+class _AnsweredRow extends StatelessWidget {
+  const _AnsweredRow({required this.order, required this.onTap});
+
+  final Order order;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(top: 8),
+        decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Palette.orderCard, width: 2)),
+        child: InkWell(
+          key: Key('answered-${order.id}'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            child: Row(children: [
+              Expanded(child: Text('${order.isBuy ? Words.buy : Words.sell}  ${order.symbol}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+              Text('${order.filledQty}', style: const TextStyle(fontSize: 18)),
+              const Icon(Icons.chevron_right),
+            ]),
+          ),
+        ),
+      );
 }
 
 class _OrderList extends StatelessWidget {

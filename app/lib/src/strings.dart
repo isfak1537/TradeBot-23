@@ -68,6 +68,11 @@ class Words {
   static const newsNote = 'খবর';
   static const blockedNote = 'খবরের কারণে এই order আটকানো। এটা শুধু জানার জন্য, দেওয়া যাবে না।';
   static const botSendsNote = 'এই order bot নিজে পাঠায়, আপনার কিছু করার নেই।';
+  static const notBought = 'আসলে কিনিনি';
+  static const notSold = 'আসলে বেচিনি';
+  static const undoFillAsk = 'আপনার আগের উত্তর bot-এর হিসাব থেকে তুলে নেওয়া হবে। ঠিক আছে?';
+  static const answeredTitle = 'উত্তর দেওয়া অর্ডার, ভুল হলে ফেরানো যায়';
+  static const undoFillYes = 'হ্যাঁ, তুলে নিন';
   static const alreadyAnswered = 'এই order-এর উত্তর দেওয়া হয়ে গেছে।';
   static const confirmOrder = 'Order দিয়েছি';
   static const skipOrder = 'দিইনি';
