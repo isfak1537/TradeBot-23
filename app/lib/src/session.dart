@@ -10,6 +10,9 @@ class Session {
   final ApiClient api;
   final DateTime Function() now;
 
+  /// Goes up by one each time the app comes back to the front. Main listens and asks the server again.
+  final ValueNotifier<int> resumes = ValueNotifier<int>(0);
+
   /// Called when the server says the login is no longer valid. The app goes back to the login screen.
   final VoidCallback onExpired;
 }

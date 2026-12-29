@@ -14,14 +14,14 @@ final _wholeNumber = RegExp(r'^\d{1,10}$');
 final _decimal = RegExp(r'^\d{1,10}(\.\d{1,4})?$');
 
 int? _parseQty(String text) {
-  final t = text.trim();
+  final t = latinDigits(text.trim());
   if (!_wholeNumber.hasMatch(t)) return null;
   final v = int.parse(t);
   return (v >= 1 && v <= _maxValue) ? v : null;
 }
 
 double? _parsePrice(String text) {
-  final t = text.trim();
+  final t = latinDigits(text.trim());
   if (!_decimal.hasMatch(t)) return null;
   final v = double.parse(t);
   return (v > 0 && v <= _maxValue) ? v : null;
@@ -119,7 +119,8 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
           const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 0), child: Text(Words.confirmTitle, style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, height: 1.2))),
           const Padding(padding: EdgeInsets.fromLTRB(4, 6, 4, 14), child: Text(Words.confirmHelp, style: TextStyle(fontSize: 17, color: Palette.muted))),
           if (widget.paper) const PaperBanner(),
-          _Stepper(label: Words.priceLabel, fieldKey: 'price-field', controller: _price, minusKey: 'price-down', plusKey: 'price-up', minusLabel: Words.priceMinus, plusLabel: Words.pricePlus, onMinus: () => _stepPrice(-10), onPlus: () => _stepPrice(10), decimal: true),
+          if (o.newsNotChecked) const NewsNotCheckedNote(),
+          _Stepper(label: Words.priceLabel(o.currency), fieldKey: 'price-field', controller: _price, minusKey: 'price-down', plusKey: 'price-up', minusLabel: Words.priceMinus, plusLabel: Words.pricePlus, onMinus: () => _stepPrice(-10), onPlus: () => _stepPrice(10), decimal: true),
           const SizedBox(height: 18),
           _Stepper(label: Words.qtyLabel, fieldKey: 'qty-field', controller: _qty, minusKey: 'qty-down', plusKey: 'qty-up', minusLabel: Words.qtyMinus, plusLabel: Words.qtyPlus, onMinus: () => _stepQty(-1), onPlus: () => _stepQty(1), decimal: false),
           const Divider(height: 36, color: Palette.line),

@@ -81,6 +81,7 @@ class Order {
     this.reason,
     this.newsReason,
     this.news = const [],
+    this.newsChecked,
   });
 
   factory Order.fromJson(Map<String, dynamic> j) => Order(
@@ -104,6 +105,7 @@ class Order {
         reason: j['reason'] as String?,
         newsReason: j['news_reason'] as String?,
         news: [for (final n in (j['news'] as List<dynamic>? ?? const [])) NewsItem.fromJson(n as Map<String, dynamic>)],
+        newsChecked: j['news_checked'] as bool?,
       );
 
   final String id;
@@ -126,8 +128,14 @@ class Order {
   final String? newsReason;
   final List<NewsItem> news;
 
+  /// Only the detail answer has it. A missing value counts as not checked (the safer reading).
+  final bool? newsChecked;
+
   bool get isBuy => side == 'BUY';
   bool get blocked => newsResult == 'block';
+
+  /// A buy whose news was not checked must say so. A sell is never held back by news, so it says nothing.
+  bool get newsNotChecked => isBuy && newsChecked != true;
 
   /// The client can answer it: waiting, not blocked by news, and not sent by the bot itself.
   bool get canAnswer => state == 'waiting' && needsConfirm && !blocked;

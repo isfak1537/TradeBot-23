@@ -31,6 +31,7 @@ Map<String, dynamic> order(
   String reason = '20-day average crossed above 50-day',
   String? newsReason,
   List<Map<String, dynamic>> newsItems = const [],
+  bool? newsChecked = true,
 }) =>
     {
       'id': id,
@@ -51,7 +52,7 @@ Map<String, dynamic> order(
       'needs_confirm': needsConfirm,
       'reason': reason,
       'news_reason': newsReason,
-      'news_checked': true,
+      'news_checked': ?newsChecked,
       'news': newsItems,
       'claude_suggestion': null,
     };

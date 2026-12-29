@@ -22,6 +22,8 @@ class _MainScreenState extends State<MainScreen> {
   List<Order>? _orders;
   Problem? _problem;
   bool _loading = true;
+  int _ticket = 0; // the newest load wins, so a slow old answer can never replace a newer one
+  Session? _session;
 
   @override
   void initState() {
@@ -29,7 +31,28 @@ class _MainScreenState extends State<MainScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final session = SessionScope.of(context);
+    if (!identical(session, _session)) {
+      _session?.resumes.removeListener(_onResume);
+      _session = session..resumes.addListener(_onResume);
+    }
+  }
+
+  @override
+  void dispose() {
+    _session?.resumes.removeListener(_onResume);
+    super.dispose();
+  }
+
+  void _onResume() {
+    if (mounted) _load();
+  }
+
   Future<void> _load() async {
+    final ticket = ++_ticket;
     // Old data is removed first, so a failed refresh can never leave it on the screen looking new.
     setState(() {
       _loading = true;
@@ -39,9 +62,9 @@ class _MainScreenState extends State<MainScreen> {
     });
     final api = SessionScope.of(context).api;
     final result = await guard(context, () async => (await api.home(), await api.orders(state: 'waiting')), (p) {
-      if (mounted) setState(() => _problem = p);
+      if (mounted && ticket == _ticket) setState(() => _problem = p);
     });
-    if (!mounted) return;
+    if (!mounted || ticket != _ticket) return;
     setState(() {
       _loading = false;
       if (result != null) {

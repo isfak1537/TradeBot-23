@@ -20,7 +20,7 @@ class TradeBotApp extends StatefulWidget {
 
 enum _Stage { starting, loggedOut, loggedIn }
 
-class _TradeBotAppState extends State<TradeBotApp> {
+class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
   _Stage _stage = _Stage.starting;
   bool _expired = false;
@@ -29,7 +29,23 @@ class _TradeBotAppState extends State<TradeBotApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _start();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The phone may keep the app in the background for hours. On coming back, go to Main (an open order or a
+  /// half-typed Confirm would show old prices) and ask the server again.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || _stage != _Stage.loggedIn) return;
+    _navigator.currentState?.popUntil((r) => r.isFirst);
+    _session.resumes.value++;
   }
 
   Future<void> _start() async {

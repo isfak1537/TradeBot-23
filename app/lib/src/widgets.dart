@@ -84,3 +84,18 @@ Future<T?> guard<T>(BuildContext context, Future<T> Function() call, void Functi
     return null;
   }
 }
+
+/// Said on a buy order whose news was not checked (PRD R20).
+class NewsNotCheckedNote extends StatelessWidget {
+  const NewsNotCheckedNote({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: const Key('news-not-checked'),
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: Palette.danger, width: 2)),
+        child: const Text(Words.newsNotChecked, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Palette.danger)),
+      );
+}

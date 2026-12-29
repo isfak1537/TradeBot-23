@@ -1,5 +1,16 @@
 import 'strings.dart';
 
+/// Bangla digits (০-৯) typed by the client become 0-9, so "১২" is read as 12.
+String latinDigits(String text) {
+  const bangla = '০১২৩৪৫৬৭৮৯';
+  final out = StringBuffer();
+  for (final c in text.split('')) {
+    final i = bangla.indexOf(c);
+    out.write(i < 0 ? c : '$i');
+  }
+  return out.toString();
+}
+
 String _group(int n) {
   final s = n.abs().toString();
   final out = StringBuffer(n < 0 ? '-' : '');

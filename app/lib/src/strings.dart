@@ -75,7 +75,8 @@ class Words {
   // Confirm
   static const confirmTitle = 'কত দামে, কতটা পেলেন?';
   static const confirmHelp = 'Broker app-এর order history দেখে বসান।';
-  static const priceLabel = 'প্রতি শেয়ারের দাম, টাকায়';
+  static String priceLabel(String currency) => currency == 'BDT' ? 'প্রতি শেয়ারের দাম, টাকায়' : 'প্রতি শেয়ারের দাম, $currency';
+  static const newsNotChecked = 'খবর দেখা হয়নি। কেনার আগে নিজে খবর দেখে নিন।';
   static const qtyLabel = 'কতটা শেয়ার';
   static const totalCost = 'মোট খরচ, fee সহ';
   static const totalGet = 'মোট, fee ছাড়া';

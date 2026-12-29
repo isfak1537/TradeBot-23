@@ -514,6 +514,147 @@ void main() {
     });
   });
 
+  group('review of PR 13', () {
+    const idUs = 'us-2026-12-29-DEMOU-BUY';
+    final usOrder = order(idUs, market: 'us', symbol: 'DEMOU', qty: 4, close: 60.0, oneShare: 60.5);
+
+    Future<void> leaveAndComeBack(WidgetTester t) async {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('the skip screen shows fake money for a paper market', (t) async {
+      await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-skip'));
+      expect(key('paper-banner'), findsOneWidget);
+    });
+
+    testWidgets('the skip screen shows no banner when the market is not paper', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', mode: 'alert', waiting: 2), market('us', mode: 'off')]);
+      await openOrder(t, idA);
+      await tap(t, key('order-skip'));
+      expect(key('paper-banner'), findsNothing);
+    });
+
+    testWidgets('coming back to the app on Main asks the server again', (t) async {
+      final s = await start(t);
+      expect(find.text('DEMOA'), findsOneWidget);
+      s.server.orders = s.server.orders.where((o) => o['id'] != idA).toList();
+      final before = s.server.calls('GET', '/v1/orders').length;
+      await leaveAndComeBack(t);
+      expect(s.server.calls('GET', '/v1/orders').length, before + 1);
+      expect(find.text('DEMOA'), findsNothing);
+    });
+
+    testWidgets('coming back while an order is open goes to Main with fresh data', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      s.server.orders = s.server.orders.where((o) => o['id'] != idA).toList();
+      await leaveAndComeBack(t);
+      expect(key('order-confirm'), findsNothing);
+      expect(key('refresh'), findsOneWidget);
+      expect(find.text('DEMOA'), findsNothing);
+    });
+
+    testWidgets('coming back while Confirm is open goes to Main and drops what was typed', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-confirm'));
+      await t.enterText(key('qty-field'), '7');
+      s.server.orders = s.server.orders.where((o) => o['id'] != idA).toList();
+      await leaveAndComeBack(t);
+      expect(key('qty-field'), findsNothing);
+      expect(key('refresh'), findsOneWidget);
+      expect(find.text('DEMOA'), findsNothing);
+      expect(s.server.calls('POST', '/v1/orders'), isEmpty);
+    });
+
+    testWidgets('coming back while logged out sends nothing', (t) async {
+      final s = await start(t, token: null);
+      await leaveAndComeBack(t);
+      expect(s.server.seen, isEmpty);
+      expect(find.text(Words.loginButton), findsOneWidget);
+    });
+
+    testWidgets('the price label names the currency: taka for BDT, the code for others', (t) async {
+      await start(t, tweak: (s) {
+        s.markets = [market('dse', waiting: 1), market('us', waiting: 1)];
+        s.orders = [order(idA), usOrder];
+      });
+      await openOrder(t, idA);
+      await tap(t, key('order-confirm'));
+      expect(find.text(Words.priceLabel('BDT')), findsOneWidget);
+      expect(find.textContaining('USD'), findsNothing);
+      await t.tap(find.byIcon(Icons.chevron_left));
+      await t.pumpAndSettle();
+      await t.tap(find.byIcon(Icons.chevron_left));
+      await t.pumpAndSettle();
+      await openOrder(t, idUs);
+      await tap(t, key('order-confirm'));
+      expect(find.text(Words.priceLabel('USD')), findsOneWidget);
+      expect(find.textContaining('টাকায়'), findsNothing);
+    });
+
+    testWidgets('Bangla digits in the fields are read as numbers and sent as numbers', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-confirm'));
+      await t.enterText(key('qty-field'), '১২');
+      await t.enterText(key('price-field'), '৩৩০.৫০');
+      await t.pump();
+      expect(t.widget<Text>(key('total')).data, isNot('—'));
+      await tap(t, key('confirm-save'));
+      final sent = s.server.calls('POST', '/v1/orders/$idA/confirm').single.json;
+      expect(sent['qty'], 12);
+      expect(sent['price'], 330.5);
+    });
+
+    testWidgets('letters and mixed text are still refused', (t) async {
+      final s = await start(t);
+      await openOrder(t, idA);
+      await tap(t, key('order-confirm'));
+      await t.enterText(key('qty-field'), '১২x');
+      await t.pump();
+      expect(t.widget<Text>(key('total')).data, '—');
+      await tap(t, key('confirm-save'));
+      expect(s.server.calls('POST', '/v1/orders/$idA/confirm'), isEmpty);
+    });
+
+    testWidgets('a buy whose news was not checked says so on Order and on Confirm', (t) async {
+      await start(t, tweak: (s) => s.orders = [order(idA, newsChecked: false)]);
+      await openOrder(t, idA);
+      expect(key('news-not-checked'), findsOneWidget);
+      await tap(t, key('order-confirm'));
+      expect(key('news-not-checked'), findsOneWidget);
+    });
+
+    testWidgets('a field that is missing counts as not checked', (t) async {
+      await start(t, tweak: (s) => s.orders = [order(idA, newsChecked: null)]);
+      await openOrder(t, idA);
+      expect(key('news-not-checked'), findsOneWidget);
+    });
+
+    testWidgets('a checked buy shows no warning, and a sell never does', (t) async {
+      await start(t, tweak: (s) => s.orders = [order(idA), order(idSell, symbol: 'DEMOC', side: 'SELL', newsChecked: false)]);
+      await openOrder(t, idA);
+      expect(key('news-not-checked'), findsNothing);
+      await t.tap(find.byIcon(Icons.chevron_left));
+      await t.pumpAndSettle();
+      await openOrder(t, idSell);
+      expect(key('news-not-checked'), findsNothing);
+    });
+
+    test('the app has no web folder', () {
+      expect(Directory('web').existsSync(), isFalse);
+    });
+  });
+
   group('source rules', () {
     test('no price, amount or advice text is written in the app', () {
       final money = RegExp(r'৳\s*[0-9]|USD\s*[0-9]');

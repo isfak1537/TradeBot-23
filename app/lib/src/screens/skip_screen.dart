@@ -8,9 +8,10 @@ import '../widgets.dart';
 
 /// "Why did you not place it?" The bot leaves the share out of its books, so its results stay true.
 class SkipScreen extends StatefulWidget {
-  const SkipScreen({super.key, required this.order});
+  const SkipScreen({super.key, required this.order, required this.paper});
 
   final Order order;
+  final bool paper;
 
   @override
   State<SkipScreen> createState() => _SkipScreenState();
@@ -46,6 +47,7 @@ class _SkipScreenState extends State<SkipScreen> {
             BackLabel(widget.order.symbol),
             const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 0), child: Text(Words.skipTitle, style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, height: 1.2))),
             const Padding(padding: EdgeInsets.fromLTRB(4, 6, 4, 18), child: Text(Words.skipHelp, style: TextStyle(fontSize: 17, color: Palette.muted))),
+            if (widget.paper) const PaperBanner(),
             Material(
               color: Palette.white,
               borderRadius: BorderRadius.circular(20),

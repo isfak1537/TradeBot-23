@@ -57,7 +57,7 @@ Verified from official or primary pages:
 Suggestions, and what was decided (by Ishfaq, 2026-12-28):
 
 1. **Login lock.** Decided: failed logins are counted per address (pull request #7).
-2. **Log out.** Decided: logout will also cancel the token on the server (P2).
+2. **Log out.** Decided: logout will also cancel the token on the server (pull request #15).
 3. **Browser build.** Decided: the web build is left out until we know the client's phone (P3).
 4. **Paging.** Open: `/v1/orders` and `/v1/news` have no paging. Fine for now, but the contract should say so.
 
@@ -68,7 +68,7 @@ Flutter app (P3), checked 2026-12-29:
 - **Font:** Anek Bangla is under the SIL Open Font License 1.1 (Google's font repository), so it may be bundled. It is in `app/assets/fonts/` with its licence.
 - **CI action:** `subosito/flutter-action` v2.24.0 (MIT, active), pinned to its commit in `.github/workflows/app.yml`.
 
-Not checked: the app on a real screen. The look is checked only by widget tests until the Android SDK is installed and a phone is connected. The Bangla words were written from memory, with no native review: Raian should read them. Web: the server has no CORS rule, so a browser build could not talk to it. PostgreSQL 18 behaviour on Windows (P5) is also not checked.
+Not checked: the app on a real screen. The look is checked only by widget tests until the Android SDK is installed and a phone is connected. The Bangla words were written from memory, with no native review: Raian should read them. There is no web build: Ishfaq left it out until we know the client's phone. PostgreSQL 18 behaviour on Windows (P5) is also not checked.
 
 ## What happens in the back end (learning notes)
 
@@ -89,3 +89,7 @@ Short notes added as each task is built, so Raian can explain the system. Writte
 - **P3, no price or advice is written in the app.** Every amount comes from the server. The one thing the app works out is the total on the Confirm screen, and it uses the fee the server reported for one share (`one_share_cost` divided by `last_close`), so no fee number is in the code. A test scans the source for written amounts.
 - **P3, the server address.** It is set when the app is built (`--dart-define=API_URL=...`). It must be https, except localhost while developing. An address with a name or password inside is refused.
 - **P3, the app can only send three things:** login, "I placed it" (confirm) and "I did not" (skip). A test checks the code for any other POST, and for a way to send a mode.
+- **P3, coming back to the app.** The phone can keep the app paused for hours. Flutter tells the app when it comes back to the front (the `resumed` event). The app then goes back to Main and asks the server again, so an open order or a half-typed Confirm never shows old prices. Nothing happens while logged out.
+- **P3, one answer at a time.** Main numbers each load. If an old, slow answer arrives after a newer one, it is thrown away, so old data can never replace new data.
+- **P3, Bangla digits.** A client may type `১২`. The app turns `০-৯` into `0-9` before it checks and sends the number. The server only ever gets normal numbers.
+- **P3, news not checked.** The order detail says `news_checked`. A buy order where it is false, or missing, shows "খবর দেখা হয়নি" on the Order and Confirm screens. A missing value counts as not checked: when something is unknown, the safer thing is to say so. A sell never shows it, because news never blocks a sell.

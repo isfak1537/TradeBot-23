@@ -62,6 +62,7 @@ class _OrderScreenState extends State<OrderScreen> {
     return [
       const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 12), child: Text(Words.orderTitle, style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, height: 1.25))),
       if (widget.paper) const PaperBanner(),
+      if (o.newsNotChecked) const NewsNotCheckedNote(),
       Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(color: Palette.orderCard, borderRadius: BorderRadius.circular(20)),
@@ -110,7 +111,7 @@ class _OrderScreenState extends State<OrderScreen> {
       const SizedBox(height: 10),
       OutlinedButton(
         key: const Key('order-skip'),
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SkipScreen(order: o))),
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SkipScreen(order: o, paper: widget.paper))),
         child: const Text(Words.skipOrder),
       ),
     ];
