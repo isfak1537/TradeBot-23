@@ -300,7 +300,7 @@ def _recheck(cfg, appr, plugin, strategy, h, records, claude, now):
     def open_buys():
         """Buys that news can still stop. In paper the book fills at the open, so later news would be hindsight."""
         rows = records.open_buys(market, BOOK_MODES[book_name], today)
-        if mode != "paper":
+        if mode != "paper" or plugin.has_broker:  # an order at a broker can still be cancelled
             return rows
         return [r for r in rows if r["trade_date"] > today or (opens is not None and local.time() < opens.replace(tzinfo=None))]
 
@@ -317,6 +317,18 @@ def _recheck(cfg, appr, plugin, strategy, h, records, claude, now):
         return f"{head}: Stop is on; no news check"
     findings = gather(claude, records, market, [r["symbol"] for r in open_buys()], held_shares(), today)
     lines = [f"{head} · mode {mode.upper()}"] + findings.lines()
+    records.lock_market(market, wait=True)  # an execute, a daily run or a repair finishes first
+    try:
+        text = _apply(cfg, records, claude, findings, lines, box, mode, book_name, today, now, open_buys, held_shares, plugin)
+    finally:
+        records.unlock_market(market)
+    box.flush()
+    return text
+
+
+def _apply(cfg, records, claude, findings, lines, box, mode, book_name, today, now, open_buys, held_shares, plugin):
+    """Save what the news changes, in one transaction. Returns the report."""
+    market = cfg["name"]
     with records.transaction():
         records.lock_book(market)  # a daily run of this market waits, or this waits for it
         records.lock_flags()
@@ -327,7 +339,7 @@ def _recheck(cfg, appr, plugin, strategy, h, records, claude, now):
             symbol = row["symbol"]
             share = saved_news(records, market, symbol, domains, today)
             result, reason = decide(cfg, "BUY", mode, True, share)  # saved news only: a failed check changes nothing
-            if row["state"] == "placed":
+            if row["state"] == "placed" and not plugin.has_broker:  # with a broker the executor cancels it
                 body = f"{symbol} নিয়ে খারাপ খবর এসেছে। আপনি এর কেনার order দিয়েছেন। App খুলে খবরটি দেখুন।"
                 if result == "block" and not records.sent_today(market, "warning", body):
                     box.add("warning", "সতর্কতা", body, signal_id=row["id"])
@@ -349,5 +361,4 @@ def _recheck(cfg, appr, plugin, strategy, h, records, claude, now):
         save_suggestions(records, market, findings, rows, held_shares())
         text = "\n".join(lines)
         box.report(text, "খবর যাচাই")
-    box.flush()
     return text

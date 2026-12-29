@@ -17,7 +17,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `paper_days` | One row per counted day on fake money | bot | bot, server |
 | `orders` | Fills in the books and the fills the client reported, with `ret`, the return of a sale after fees | bot | bot, server |
 | `broker_orders` | Orders the bot sends to a broker itself, one per signal | bot (`core/executor.py`) | bot only |
-| `broker_blocks` | Why the executor sends nothing for a market, and for which shares | bot (`core/executor.py`) | bot only |
+| `broker_blocks` | Why nothing is sent for a market: `unknown` and `mismatch` with the shares, `unreadable` with what failed | bot (`core/executor.py`) | bot only |
 | `signals` | One row per order or low balance suggestion shown to the client | bot; server changes only `state`, `filled_qty`, `filled_price` | bot, server |
 | `equity` | Value per market, book and date | bot | server, bot |
 | `capital_limits` | Every capital limit, with its time and who set it. The newest row counts | server (`client`), `run.py limit` (`lead`) | bot, server |
@@ -57,11 +57,15 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - If the bot does not run, rows stay `waiting`. Show the client when it last ran.
 - `available` is the most the bot allows for the order. In paper, waiting buys share the cash in their order, and money
   from a sale that is not filled yet is not counted. So a paper low balance buy can still be filled.
-- `needs_confirm` is true in `alert`, and in `paper` when the market has `paper_confirm`. `news_result` and `news_checked` come from the news step (see News).
+- `needs_confirm` is true in `alert` and `live`, and in `paper` when the market has `paper_confirm`. It is always false
+  for a market with a broker. `news_result` and `news_checked` come from the news step (see News).
 
 ## The client's answers
 
-- A book "waits for answers" in `alert`, and in `paper` with `paper_confirm`. There nothing fills by itself: holdings and
+- What feeds the real book depends on the market, not on the mode (`docs/adr/0014`): without a broker always the
+  client's answers, with a broker always the broker's fills.
+- A book "waits for answers" when it is the real book of a market without a broker (`alert` and `live`), or its paper
+  book with `paper_confirm`. There nothing fills by itself: holdings and
   cash change only from rows in state `filled`. `filled_qty` and `filled_price` are totals; the bot takes only what changed.
 - The answer of a `waiting` row expires at the next price date. A later `filled` still counts. A `placed` buy without a
   result is not a holding, but its share gets no new buy signal and its money and place stay reserved.
@@ -120,6 +124,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - A buy that was not checked is `warn` in paper. In `alert` and `live` it is the market's `news_unchecked` value, and
   `block` while that is not set. Severe bad news of the last 7 days blocks, also when today's check failed.
 - A blocked buy keeps its row in state `waiting` and leaves the book. It is not reminded and never sent to a broker.
+  With a broker, a buy that is already open there is cancelled by the next `run.py execute`.
 - A saved news item is never made milder by reading the same link again. News of the whole market never blocks.
 - `decisions.news_ids` holds the news of the share and of the whole market.
 - A `waiting` row that a later run keeps takes a new result only when it is stricter. A row that is `block` never has a
@@ -127,8 +132,9 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - A suggestion is dropped when it holds a number, a word for money, a forecast, a promise, an order to buy or sell, or a
   number written as a word. The word list is in `core/news.py`. A word list cannot catch everything, so the app must
   always label a suggestion as Claude's opinion that can be wrong.
-- `run.py news <market>` checks waiting buys and held shares again. A result only gets stricter. A `placed` row is not
-  changed; severe news gives a warning message. In paper a buy is not changed once its market has opened.
+- `run.py news <market>` checks waiting buys and held shares again. A result only gets stricter. Without a broker a
+  `placed` row is not changed (severe news gives a warning message), and in paper a buy is not changed once its market
+  has opened. With a broker a `placed` buy is blocked like a waiting one, so that it is cancelled.
 - The book `<market>:nonews` is the paper book without news. It sends nothing. It fills `equity.without_news`; in the
   real book both columns hold the same value. It starts as a copy of the paper book whenever the two are not at the same
   date. No news checked means equal curves, which says nothing about whether news helps. While `paper_confirm` is on it
@@ -151,17 +157,49 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 
 ## Broker orders
 
-Only for a market with a broker connection. DSE and CSE have none, and nothing calls the executor yet (task L9, part B).
+Only for a market whose plug-in has `has_broker`. DSE, CSE and binance have none. It never depends on whether a key is
+there. Such a market can name its time zone as `zone` in `config/markets.json` (with summer time); every day and hour of
+the market is then read in that zone.
 
+- `run.py execute <market>` sends the orders of the trade date, and only in the first 60 minutes after the open. Nothing
+  is queued overnight. At other times it only asks about open orders and cancels. When the market is closed and nothing is
+  open, it prints nothing and calls nothing.
+- `day` limit orders. Buy: last close +1%. Sell: last close -3%. Sell because of the loss limit: last close -10%. Rounded
+  down to the cent (to 0.0001 under 1 USD). A buy is sized with its limit price.
 - `client_order_id` is the signal id. The order is saved and committed before it is sent, and the row becomes `placed`
   then, so no run and no Stop expires an order that may be at the broker.
 - The broker's word decides the row: still open is `placed`; ended with anything filled is `filled`; ended with nothing
-  filled is `rejected` or `expired`. `filled_qty` and `filled_price` are the total so far and its average, as in a
-  client's answer. So the server must not change a row with `needs_confirm` false.
-- When a status cannot be read, or the positions differ from the book, nothing is sent for the market until the reason
-  is gone. Nothing is corrected by itself.
-- The executor never changes a book. Positions expected at the broker are those of the book plus the fills the book has
-  not taken in: `filled_qty` minus `applied[signal id]` in the book's state (task L8 writes it).
+  filled is `rejected` or `expired`. `filled_qty` and `filled_price` are the total so far and its average. The server
+  must not change a row with `needs_confirm` false.
+- Stop cancels open buys and sells after the 30 seconds. The loss limit and severe news cancel open buys; sells stay.
+  `run.py stop` cancels right away; a stop from the app waits for the next `execute`.
+- The executor never changes a book. The daily run first asks the status of open orders (it sends nothing), then the book
+  takes what has filled, part fills and later larger totals included. There is no simulated fill, and `paper_confirm` is
+  refused. There is no book without news. The book's state holds `broker`, `selling` (sell signals not yet done: they are
+  given again until the shares are sold, unless Stop silenced them) and the keys of an answer book.
+- Positions expected at the broker are those of the book plus the fills the book has not taken in: `filled_qty` minus
+  `applied[signal id]` in the book's state.
+
+When the broker cannot be read, or differs (messages hold no amounts and are written once while the reason lasts):
+
+| Case | What happens |
+| --- | --- |
+| Not connected | Nothing is done |
+| Not readable | Nothing is sent; open orders may still fill. The daily run changes nothing |
+| A cancel fails during Stop | A message; tried again at the next `execute` |
+| Shares differ | Nothing is sent, sells neither. The daily run changes nothing and reports both quantities |
+| Cash differs | The report shows both figures |
+
+A paper day counts only when the broker was read, matched the book and the state of every order is known.
+
+`run.py repair <market>` is for the lead, after a split or a difference, for the paper book only. It shows both
+quantities; for each share the lead types `split` (the total cost stays) or `trade` (missing shares count as sold and
+extra shares as bought at the newest close, with the book's cash). It is refused while an order is open or the cash is not
+enough. The peak never goes down and a halted book stays halted. It saves only after `yes`, expires the waiting rows and
+sends nothing to the broker. Each `trade` adds a row to `orders` with the key `sig:repair:...`.
+
+`execute`, `daily`, `news` and `repair` of one market never change a book or an order at the same time (a session advisory
+lock). `daily` and `news` wait for it; `execute` and `repair` give up.
 
 ## Messages and runs
 

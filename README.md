@@ -15,6 +15,8 @@ What we build and why: `docs/PRD.md`. Why it is built this way: `docs/adr/`.
     python run.py stop dse            # silence the signals of one market, or of all: stop all
     python run.py resume dse          # undo a stop (30 seconds), or start again after a stop or the loss limit
     python run.py remind dse          # write a reminder for orders that still have no answer
+    python run.py execute us          # markets with a broker: send the day's orders, look after the open ones
+    python run.py repair us           # the lead: make the paper book agree with the broker (split or mismatch)
     python -m unittest discover -s tests
 
 The bot needs PostgreSQL 18. Set it up once, with the commands for Mac, Windows and the server, in

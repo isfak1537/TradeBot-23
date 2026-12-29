@@ -1,21 +1,52 @@
 """Sends the bot's own orders to a broker. DSE and CSE have no broker, so this never runs for them.
 
 The rules: an order is saved before it is sent, and its id is the id of the signal, so one signal never makes two
-orders. When something is not known, nothing is sent. This file never changes the book."""
+orders. When something is not known, nothing is sent. Only a broker marked is_paper is used: no order can reach a
+real-money account. This file never changes the book."""
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 from core import broker as br
 from core import gate, notify
 from core.book import Book
 
 SAME = 1e-9  # two share counts closer than this are the same
+SEND_WINDOW = timedelta(minutes=60)  # after the open, on the trade date; nothing is queued overnight
+BUY_ABOVE, SELL_BELOW, LOSS_SELL_BELOW = 0.01, 0.03, 0.10  # of the last close
 
 
-def run(cfg, appr, plugin, strategy, h, records, broker, limit_price, today, sleep=time.sleep):
-    """One pass for one market. limit_price(signal row) gives the price of a new order; today is the market's date.
-    Returns the lines it printed."""
+def limit_price(row):
+    """The limit of a new day order, rounded down to the cent (to 0.0001 under 1 USD). A sell because of the loss limit
+    goes lower, so that it is not left unsold in a falling market."""
+    if row["side"] == "BUY":
+        factor = 1 + BUY_ABOVE
+    else:
+        factor = 1 - (LOSS_SELL_BELOW if row["reason"].startswith("kill switch") else SELL_BELOW)
+    price = row["last_close"] * factor
+    step = 100 if price >= 1 else 10000
+    return math.floor(price * step + 1e-6) / step
+
+
+def note_trouble(records, box, market, what, on):
+    """Remember that the broker cannot be used: "read", "cancel" or "not connected". A message is written when this
+    starts, and not again while it lasts."""
+    with records.transaction():
+        before = records.block(market, "unreadable")
+        if on == (what in before):
+            return
+        records.put_block(market, "unreadable", sorted(set(before) | {what}) if on else [w for w in before if w != what])
+        if on:
+            {"read": box.broker_unreadable, "cancel": box.cancel_failed, "not connected": box.not_connected}[what]()
+    box.flush()
+
+
+def run(cfg, appr, plugin, strategy, h, records, broker, price=None, today=None, sleep=None, now=None, wait=False):
+    """One pass for one market: `run.py execute`. price(signal row) gives the limit of a new order. Orders are sent only
+    in the first hour after the open; at other times open orders are only asked about and cancelled. `today` given:
+    send the orders of that date, whatever the time. wait: wait for another run of this market instead of giving up.
+    Returns the lines it printed; none when there was nothing to do."""
     market = cfg["name"]
     out = []
 
@@ -23,23 +54,84 @@ def run(cfg, appr, plugin, strategy, h, records, broker, limit_price, today, sle
         out.append(f"[{market.upper()}] {text}")
         notify.show(out[-1])
 
+    command = today is None
+    now = now or datetime.now(timezone.utc)
+    off = cfg.get("mode", "off") == "off"
+    box = notify.Outbox(records, cfg, paper=cfg.get("mode") != "live")
     if isinstance(broker, br.NotConnected):
-        say("The broker is not connected. Nothing was done.")
+        if not (command and off):
+            say("The broker is not connected. Nothing was done.")
+            if getattr(plugin, "has_broker", False):
+                note_trouble(records, box, market, "not connected", True)
         return out
-    if not records.try_lock_executor(market):
-        say("Another executor is already running for this market. Nothing was done.")
+    if not records.lock_market(market, wait):
+        say("Another run of this market is already running. Nothing was done.")
         return out
     try:
         mode, _ = gate.resolve_mode(cfg, appr, records, strategy.name, h, plugin)
-        if mode not in ("paper", "live"):
-            say(f"Mode {mode}: the bot sends no orders. Nothing was done.")
-        elif mode == "paper" and broker.is_paper is not True:
-            say("Paper mode, but the broker is not marked is_paper. Nothing was done.")
+        unfinished = records.unfinished_orders(market)
+        flag = records.flags(market)
+        stopped = bool(flag and flag["stopped"])
+        if broker.is_paper is not True:
+            say("The broker is not marked is_paper: the bot sends orders to fake-money accounts only. Nothing was done.")
+            return out
+        note_trouble(records, box, market, "not connected", False)
+        if not unfinished:
+            note_trouble(records, box, market, "cancel", False)
+        cancel_only = mode not in ("paper", "live")
+        if cancel_only and not (command and stopped and unfinished):  # Stop cancels in any mode
+            if not command or not off:
+                say(f"Mode {mode}: the bot sends no orders. Nothing was done.")
+            return out
+        sending = True
+        if command:
+            try:
+                today, sending = window(cfg, plugin, now)
+            except Exception as e:  # without the calendar nothing is sent, and what is open is still looked after
+                say(f"The market calendar cannot be read ({type(e).__name__}). No order is sent.")
+                today, sending = notify.local_time(cfg, now).date().isoformat(), False
+        if not sending and not unfinished:
+            return out
+        p = Pass(cfg, plugin, records, broker, price or limit_price, today, "paper" if cancel_only else mode, say,
+                 sleep or time.sleep)
+        if cancel_only:
+            if p.stopped():
+                p.cancel_all()
         else:
-            Pass(cfg, plugin, records, broker, limit_price, today, mode, say, sleep).go()
+            p.go(sending)
     finally:
-        records.unlock_executor(market)
+        records.unlock_market(market)
     return out
+
+
+def window(cfg, plugin, now):
+    """(the market's date, whether orders may be sent now)."""
+    today = notify.local_time(cfg, now).date().isoformat()
+    session = plugin.session(today)
+    return today, bool(session) and session[0] <= now < session[0] + SEND_WINDOW
+
+
+def sync(cfg, plugin, records, broker, mode, say, now):
+    """Before the daily run: ask about the unfinished orders and compare the shares and the cash. It sends nothing.
+    Returns ok (the broker was read and matches the book), the report lines when not ok, the broker's cash, and
+    whether the state of an order is not known."""
+    p = Pass(cfg, plugin, records, broker, limit_price, None, mode, say, time.sleep)
+    p.settle(now)
+    unknown = bool(p.note_unknown())
+    try:
+        different = p.compare()
+        cash = p.ask(broker.cash)
+    except br.BrokerError as e:
+        note_trouble(records, p.box, p.market, "read", True)
+        return SimpleNamespace(ok=False, cash=None, unknown=unknown, lines=[
+            f"Broker: not readable ({e}). Nothing was changed. Nothing is sent; open orders may still fill."])
+    note_trouble(records, p.box, p.market, "read", False)
+    lines = []
+    if different:
+        lines = ["The broker and the book differ. Nothing was changed, and there is NO sell signal until they match:"]
+        lines += [f"  {s}: ours {ours:g}, broker {theirs:g}" for s, ours, theirs in different]
+        lines.append(f"After a split or a change at the broker, the lead runs: python run.py repair {cfg['name']}")
+    return SimpleNamespace(ok=not different, cash=cash, unknown=unknown, lines=lines)
 
 
 def row_state(order_state, filled):
@@ -59,11 +151,17 @@ class Pass:
         self.book_name = "real" if mode == "live" else "paper"
         self.box = notify.Outbox(records, cfg, paper=mode == "paper")
 
-    def go(self):
+    def go(self, sending):
         missing = [o for o in self.records.unfinished_orders(self.market) if self.check(o) == "missing"]
         if self.stopped():
             self.cancel_all()
+            self.verify()
             return
+        if not sending:
+            for order in missing:
+                self.close(order, "its sending time has passed")
+            missing = []
+        self.cancel_unwanted({o["client_order_id"] for o in missing})
         unknown = self.note_unknown()
         if unknown:
             self.say(f"Nothing is sent: the state of an order is not known ({', '.join(unknown)})")
@@ -71,12 +169,34 @@ class Pass:
         try:
             if not self.positions_match():
                 return
-            if all(self.send_again(order) for order in missing):  # stops at the first that returns False
+            if sending and all(self.send_again(order) for order in missing):  # stops at the first that returns False
                 self.send_new()
+            note_trouble(self.records, self.box, self.market, "read", False)  # everything it was asked, it answered
         except br.BrokerError as e:
             self.say(f"Nothing more is sent: the broker cannot be read ({e})")
+            note_trouble(self.records, self.box, self.market, "read", True)
         if self.stopped():  # pressed while sending
             self.cancel_all()
+
+    def verify(self):
+        """Compare the shares also when nothing will be sent."""
+        try:
+            self.positions_match()
+            note_trouble(self.records, self.box, self.market, "read", False)
+        except br.BrokerError as e:
+            self.say(f"The broker cannot be read ({e})")
+            note_trouble(self.records, self.box, self.market, "read", True)
+
+    def settle(self, now):
+        """Ask about every unfinished order. One that never arrived and can no longer be sent is closed."""
+        today, sending = window(self.cfg, self.plugin, now)
+        for order in self.records.unfinished_orders(self.market):
+            if self.check(order) != "missing":
+                continue
+            day = self.records.signal(order["client_order_id"])["trade_date"]
+            session = self.plugin.session(today)
+            if day < today or (day == today and not sending and session and now >= session[0]):
+                self.close(order, "its sending time has passed")
 
     # ---- what the broker says
 
@@ -176,17 +296,23 @@ class Pass:
 
     def differences(self):
         expected, actual = self.expected(), self.ask(self.broker.positions)
-        return sorted(s for s in set(expected) | set(actual) if abs(expected.get(s, 0) - actual.get(s, 0)) > SAME)
+        return [(s, expected.get(s, 0), actual.get(s, 0)) for s in sorted(set(expected) | set(actual))
+                if abs(expected.get(s, 0) - actual.get(s, 0)) > SAME]
 
-    def positions_match(self):
+    def compare(self):
+        """[(symbol, ours, the broker's)] that differ. The shares of an unresolved difference are blocked."""
         different = self.differences()
         if different:  # an order may have filled between the two questions, so ask once more
             for order in self.records.unfinished_orders(self.market):
                 self.check(order)
-            if self.note_unknown():
-                return False
             different = self.differences()
-        self.block("mismatch", different)
+        self.block("mismatch", [s for s, _, _ in different])
+        return different
+
+    def positions_match(self):
+        different = [s for s, _, _ in self.compare()]
+        if self.note_unknown():
+            return False
         if different:
             self.say(f"Nothing is sent: the broker and the book differ for {', '.join(different)}")
         return not different
@@ -209,16 +335,39 @@ class Pass:
             self.say("Stop was just pressed; waiting until it can no longer be undone")
             self.sleep(wait + 0.1)
 
+    def cancel(self, order):
+        """Ask to cancel, then read what became of the order. Returns False when that did not work."""
+        worked = True
+        try:
+            self.broker.cancel_order(order["client_order_id"])
+        except Exception as e:
+            worked = False
+            self.say(f"Cancel of {order['symbol']} failed ({type(e).__name__}); it is tried again in the next run")
+        found = self.check(order)
+        if found == "missing":
+            self.close(order, "it was to be cancelled")
+            return True
+        return worked and found == "saved"
+
     def cancel_all(self):
         self.say("Stop is on: nothing is sent. Open orders are cancelled; what already filled stays.")
-        for order in self.records.unfinished_orders(self.market):
-            try:
-                self.broker.cancel_order(order["client_order_id"])
-            except Exception as e:
-                self.say(f"Cancel of {order['symbol']} failed ({type(e).__name__}); it is tried again in the next run")
-            if self.check(order) == "missing":
-                self.close(order, "Stop is on")
+        failed = [order for order in self.records.unfinished_orders(self.market) if not self.cancel(order)]
+        note_trouble(self.records, self.box, self.market, "cancel", bool(failed))
         self.note_unknown()
+
+    def cancel_unwanted(self, not_at_broker):
+        """Open buys are cancelled at the loss limit and on severe news. Sells stay."""
+        for order in self.records.unfinished_orders(self.market):
+            if order["side"] != "BUY" or order["client_order_id"] in not_at_broker:
+                continue
+            if self.halted():
+                why = "the loss limit was reached"
+            elif self.records.signal(order["client_order_id"])["news_result"] == "block":
+                why = "bad news"
+            else:
+                continue
+            self.say(f"The open buy of {order['symbol']} is cancelled: {why}")
+            self.cancel(order)
 
     # ---- sending
 
@@ -253,6 +402,8 @@ class Pass:
             self.close(order, "its trading day or mode has passed")
         elif order["side"] == "BUY" and self.halted():
             self.close(order, "the loss limit was reached")
+        elif order["side"] == "BUY" and row["news_result"] == "block":
+            self.close(order, "bad news")
         elif self.room(row, order["limit_price"], skip=order["client_order_id"])[0] < order["qty"]:
             self.close(order, "it no longer fits the money or the shares")
         else:

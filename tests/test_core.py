@@ -572,9 +572,7 @@ class HoleBD(FakeLive):
 
 
 class CrashBD(FakeLive):
-    """All prices halve from 2026-12-15. Shares in `locked_first` are locked at the lower limit that day."""
-
-    locked_first = ()
+    """All prices halve from 2026-12-15."""
 
     def load_history(self, start, end, symbols=None, use_cache=True):
         data = super().load_history(start, end, symbols)
@@ -584,10 +582,6 @@ class CrashBD(FakeLive):
                 df.loc[after, c] *= 0.5
                 # no random locked days in the tested week
                 df.loc[(df["date"] >= "2026-12-14") & (c == "high"), c] *= 1.001
-            if s in self.locked_first:
-                day = df["date"] == "2026-12-15"
-                for c in ["open", "high", "low"]:
-                    df.loc[day, c] = df.loc[day, "close"]
         return data
 
 
@@ -734,35 +728,23 @@ class TestMissedDays(DBBase):
         self.assertEqual(set(self.rec.get_state("dse", "real")["positions"]), {"S00", "S01"})
         self.assertEqual([o["sym"] for o in self.rec.get_state("dse", "real")["pending"]], ["S00"])
 
-    def test_sell_received_before_the_pause_still_fills(self):
-        self.seed("real", ["S00"], [self.sell("S00")])
+    def test_after_a_pause_live_fills_nothing_by_itself(self):
+        before = self.seed("real", ["S00"], [self.sell("S00")])
         self.run_day("2026-12-17", "live", script=DatedScript(), plugin=TaggedBD)
-        self.assertEqual(self.rec.get_state("dse", "real")["positions"], {})
-        self.assertEqual([o[:3] for o in self.orders()], [("2026-12-15", "S00", "SELL")])
+        self.assertEqual(self.rec.get_state("dse", "real")["positions"], before["positions"])
+        self.assertEqual(self.orders(), [])  # DSE has no broker: only the client's answers change the real book
 
-    def test_kill_switch_on_a_missed_day_waits_until_the_client_has_seen_it(self):
+    def test_kill_switch_on_a_missed_day_is_listed_until_the_client_reports_the_sales(self):
         before = self.seed("real", ["S00", "S01"])
-        report, _ = self.run_day("2026-12-17", "live", CrashBD)
-        s = self.rec.get_state("dse", "real")
-        self.assertTrue(s["halted"])
-        self.assertEqual(s["positions"], before["positions"])
-        self.assertEqual(self.orders(), [])
-        self.assertEqual(sorted(o["sym"] for o in s["pending"]), ["S00", "S01"])
-        self.assertIn("  SELL S00: kill switch", report)
-        self.assertIn("  SELL S01: kill switch", report)
-        self.run_day("2026-12-18", "live", CrashBD)
-        self.assertEqual(self.rec.get_state("dse", "real")["positions"], {})
-        self.assertEqual([o[:2] for o in self.orders()], [("2026-12-18", "S00"), ("2026-12-18", "S01")])
-
-    def test_received_sell_survives_a_kill_switch_on_a_missed_day(self):
-        self.seed("real", ["S00", "S01"], [self.sell("S00")])
-        CrashBD.locked_first = ("S00",)
-        self.addCleanup(setattr, CrashBD, "locked_first", ())
-        self.run_day("2026-12-17", "live", CrashBD)
-        s = self.rec.get_state("dse", "real")
-        self.assertEqual(set(s["positions"]), {"S01"})
-        self.assertEqual([o[:3] for o in self.orders()], [("2026-12-16", "S00", "SELL")])
-        self.assertEqual(s["pending"], [{"sym": "S01", "side": "SELL", "why": "kill switch"}])
+        for day in ("2026-12-17", "2026-12-18"):
+            report, _ = self.run_day(day, "live", CrashBD)
+            s = self.rec.get_state("dse", "real")
+            self.assertTrue(s["halted"])
+            self.assertEqual(s["positions"], before["positions"])
+            self.assertEqual(self.orders(), [])
+            self.assertEqual(sorted(o["sym"] for o in s["pending"]), ["S00", "S01"])
+            self.assertIn("  SELL S00: kill switch", report)
+            self.assertIn("  SELL S01: kill switch", report)
 
     def test_long_gap_stops_the_real_book_and_names_its_shares(self):
         before = self.seed("real", ["S00"], last="2026-07-15")
