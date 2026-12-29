@@ -199,7 +199,6 @@ class TestDaily(DBBase):
         with open(os.path.join(self.tmp, "records", "dse", "universe.json"), "w") as f:
             json.dump([f"S{i:02d}" for i in range(30)], f)
         p = FakeBD(self.cfg)
-        os.environ.pop("TG_TOKEN", None)
         t1 = daily.run(self.cfg, {}, p, self.st, self.h, self.rec, today="2026-12-17")
         self.assertIn("mode PAPER", t1)
         self.assertIsNone(daily.run(self.cfg, {}, p, self.st, self.h, self.rec, today="2026-12-17"))

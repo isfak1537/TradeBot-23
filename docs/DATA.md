@@ -20,20 +20,23 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `equity` | Value per market, book and date | bot | server, bot |
 | `capital_limits` | Every capital limit, with its time and who set it. The newest row counts | server (`client`), `run.py limit` (`lead`) | bot, server |
 | `confirmations` | Every answer of the client, in order, never changed | server (later, P5) | bot, server |
-| `flags` | Stopped per market, the undo time, the signals the stop expired, the last resume | server (later, P5); bot (later, L5: `run.py stop` and `resume`) | bot, server |
+| `flags` | Stopped per market, the undo time, the signals the stop expired, the last resume | `run.py stop` and `resume`; server (later, P5) | bot, server |
 | `news` | One row per news item. `symbol` is null for the whole market | bot (later, L7) | server, bot |
 | `suggestions` | Claude's opinion on a signal or a held share, with links | bot (later, L7) | server, bot |
 | `decisions` | Result, reason and news ids per signal | bot (later, L7) | server, bot |
-| `messages` | Notifications waiting to be sent | bot (later, L5); server changes only `sent`, `tries` (P6) | server, bot |
+| `messages` | Messages for the client, and every daily report | bot; server changes only `sent`, `tries` (P6) | server, bot |
 | `devices` | Phones that get notifications. `removed_at` marks a dead one | server (later, P5 and P6) | server, bot |
 | `revoked_tokens` | SHA-256 hashes of logged-out tokens, in lowercase hex, never a token | server (later) | server only |
-| `safety` | Mode, checks and limits per market, as of the last run | bot (later, L5) | server, bot |
-| `runs` | Each command with start, finish and result | bot (later, L5) | server, bot |
+| `safety` | Mode, checks and limits per market, as of the last run | bot | server, bot |
+| `runs` | Each daily run with start, finish and result | bot | server, bot |
 
 ## Signals
 
 - The id is `market-trade_date-SYMBOL-SIDE`, for example `dse-2026-12-29-GP-BUY`. A paper signal has `paper` after the
   market: `dse-paper-2026-12-29-GP-BUY`. The id is text; do not take it apart.
+- A new order is never dropped because its id is taken. If the row with that id is `expired`, the new row gets `-2` at
+  the end, then `-3` and so on, and the old row stays `expired`. If it is `waiting`, it is kept as it is. If the client
+  answered it (`placed`, `filled` or `skipped`), it is not issued again.
 - `trade_date` is the first trading day after `signal_date` on which the client can still act. Today counts only if the
   run started before the market opened. `trading_days` and `opens` are in `config/markets.json`. Holidays are unknown.
   In paper the date is only what the app shows: it changes no fill.
@@ -42,6 +45,9 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - When a newer price date is processed, older `waiting` rows are closed: paper rows become `filled` if the book filled
   them, else `expired`. Real rows become `expired`, because only the client's answer makes them `filled`. A row that
   the new run issues again with the same id stays `waiting`, with its earlier figures.
+- A stop expires every `waiting` row of the market. Those orders never fill in the book and never come back, except by
+  an undo within 30 seconds. What the client already placed or filled stays. A later run with a new price date may give
+  a new order for the same share.
 - A run also expires the `waiting` rows of the book it does not use.
 - The bot changes only rows that are still `waiting`, so it never overwrites an answer.
 - If the bot does not run, rows stay `waiting`. Show the client when it last ran.
@@ -49,6 +55,30 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - `available` is the most the bot allows for the order. In paper, waiting buys share the cash in their order, and money
   from a sale that is not filled yet is not counted. So a paper low balance buy can still be filled.
 - `needs_confirm` is true only in `alert`. Until task L7, `news_result` is `buy` or `sell` and `news_checked` is false.
+
+## Stop and resume
+
+`run.py` and the server must use the same calls in `core/records.py`: `stop`, `resume` and `halted`.
+
+- Stop sells nothing. While stopped a run gives no buy and no sell signal, and still values the book. A day with Stop
+  on is not a paper day.
+- `flags.resumed_at` is the last resume that was not an undo. Each book keeps the value it has acted on in its state
+  (`seen_resume`); a new value tells the next run to drop the orders of before the stop.
+- A resume of a halted book takes effect at the next run with new prices: the loss limit is measured from the value
+  before that date. `halted` in the API is `records.halted(market)`, not the `halted` field of the state.
+- A run that starts while a stop can still be undone waits until it cannot. A stop pressed during a run waits until the
+  run is saved and then expires its rows.
+- `state.pending` can still hold an order that a stop expired, until the next run. Take `sell_signal` and waiting orders
+  from `signals`.
+
+## Messages and runs
+
+- Kinds: `new_order`, `order_filled`, `answer_due`, `loss_limit`, `run_failed`, `warning` (the real book holds shares
+  that the run does not watch) and `report`.
+- Only `report` holds amounts and it is never sent to a phone. The others are in Bangla without amounts.
+- A run writes its messages in the same transaction as its books. A failed run is recorded in a transaction of its own,
+  with the kind of error only, never its text.
+- A `runs` row without `finished` is still running, or did not end well.
 
 ## Where the fields of docs/API.md come from
 
