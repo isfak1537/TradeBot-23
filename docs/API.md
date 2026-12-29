@@ -127,7 +127,7 @@ Optional filters: `market`, `date`, `state`.
 }
 ```
 
-`news_result` is `buy`, `warn`, `block` or `sell`. A `block` order is listed for information only and cannot be confirmed.
+`news_result` is `buy`, `warn`, `block` or `sell`. A `block` order is listed for information only and cannot be placed; a client who bought anyway can still report it `filled`.
 `needs_confirm` is `false` when the bot fills or sends the order itself. The app then shows no confirm button.
 `available` is the most the bot allows for this order. `one_share_cost` is one share at `last_close` with the fee. Both are `null` for a sell.
 `low_balance` is `true` for a buy signal when `available` does not cover one share. `suggested_qty` is then 0, and the bot does not
@@ -195,7 +195,7 @@ Client bought or sold:
 {"state": "filled", "qty": 30, "price": 331.5}
 ```
 
-`qty` is the total filled so far and `price` is its average price. A new call replaces the earlier values and never adds to them, so sending the same call twice is safe. Returns the full order. Returns 409 for a `block` order and when `needs_confirm` is `false`.
+`qty` is the total filled so far and `price` is its average price. A new call replaces the earlier values and never adds to them, so sending the same call twice is safe. Returns the full order. Returns 409 for `placed` on a `block` order and when `needs_confirm` is `false`.
 
 ### POST /v1/orders/{id}/skip
 
@@ -203,7 +203,9 @@ Client bought or sold:
 {"reason": "Price moved too much"}
 ```
 
-Returns the full order. Returns 409 if the order is already `filled`. It also returns 409 when `needs_confirm` is `false`.
+Returns the full order. On a `filled` order it means "I did not buy or sell": the state becomes `skipped`, `filled_qty` is 0 and
+`filled_price` is `null`. The bot then takes the earlier answer out of its books, unless shares of that buy are already reported
+sold; the client then gets a message. A later `filled` counts again. Returns 409 when `needs_confirm` is `false`.
 
 ### POST /v1/stop
 

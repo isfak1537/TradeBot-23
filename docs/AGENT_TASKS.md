@@ -261,6 +261,23 @@ Also, decided by the lead. Where this differs from the lines above, this wins.
 - While `paper_confirm` is on, the book without news does not run: `equity` gets the same value in both columns, and the book starts again as a fresh copy when `paper_confirm` is off.
 - `run.py restart` takes the same lock on the market's books as `daily` and `news`.
 
+The peak after a corrected answer:
+
+- A correction may take back only what the wrong answer itself added to the peak. A real earlier peak stays, and a correct answer never lowers it.
+- The measure is a second book that got the right answer from the start. After a wrong price is corrected, the peak is equal to the peak of that book. After a wrong quantity is corrected, it is equal or higher. It is never lower, in any case.
+- Test this with random prices over several days, with the correction one day and many days later, with two corrections in a row, with a new real high between the mistake and the correction, and while the book is below its peak.
+- Cash, holdings, `funded` and the previous value are exactly those of the second book.
+- Past rows in `equity` stay as recorded. A book that the mistake halted stays halted until the lead or the client resumes it.
+
+The paper book and `paper_confirm`:
+
+- Each switch of `paper_confirm`, on or off, starts a new paper book with `start_cash`. The book's state remembers which setting it was made with. A state without that field counts as off, so nothing changes for a market that never used it.
+- At the switch, waiting signals of the old book expire, and later answers to its signals do not reach the new book. Old signals, orders and equity rows stay in the database. The daily report says that a new paper book was started and why.
+- The new book's state holds the date it started. Only counted paper days from that date count toward the 20 days, everywhere: gate, report and `safety`. This may only make the gate stricter, never looser. Without a start date the count is as today.
+- `/v1/results` for paper uses only `equity` and `orders` rows from the start date of the book (task P5).
+- The book without news starts again as a copy when `paper_confirm` is off.
+- Test: switch on, switch off, a late answer to an old signal after the switch, and that 5 days before the rehearsal do not count afterwards.
+
 Done when: tests cover each line, and `paper` without `paper_confirm` and the backtest give the same results as before.
 
 ## L9. Global stocks on Alpaca paper, crypto prices from Binance
@@ -363,6 +380,10 @@ Branch `feat/api-database`. Files: `server/`, tests. Read `docs/DATA.md` first.
 - `TRADEBOT_DATA=real` uses the bot's database through `core/records.py`. Do not write SQL in `server/`.
 - The server connects with its own database user from `API_DATABASE_URL` and writes only what `docs/DATA.md` allows. It never changes the book.
 - `last_run` in `/v1/home` comes only from the newest `daily` row of `runs`, not from a `news` row: a news check brings no new prices.
+- `/v1/results` for paper uses only `equity` and `orders` rows from `since` in the paper book's state, when the state has it (task L8).
+- `skip` is allowed on a `filled` order with `needs_confirm` true and means "I did not buy or sell" (task L8): set `skipped`,
+  `filled_qty` 0 and `filled_price` null, and record the answer in `confirmations`. See `docs/API.md`.
+- A row of `orders` with `qty` 0 is a fill the client took back. It is not a trade.
 
 Done when: the same tests pass on `FakeStore` and on the local test database.
 

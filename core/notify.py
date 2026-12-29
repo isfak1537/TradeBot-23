@@ -4,6 +4,8 @@ Only the kind `report` holds amounts, and it never goes to a phone."""
 import sys
 from datetime import time, timedelta, timezone
 
+from core import signals
+
 DHAKA = timezone(timedelta(hours=6))  # for a market without an opening time
 
 
@@ -19,8 +21,9 @@ def show(text):
 class Outbox:
     """Writes messages at once, so they belong to the open transaction, and prints them after the save with flush()."""
 
-    def __init__(self, records, cfg, paper):
-        self.records, self.market, self.paper = records, cfg["name"], paper
+    def __init__(self, records, cfg, paper, now=None):
+        """now is the time written on the messages; without it, the database's clock."""
+        self.records, self.market, self.paper, self.now = records, cfg["name"], paper, now
         self.stop_percent = f"{cfg.get('kill_drawdown', 0) * 100:g}"
         self.lines = []
 
@@ -30,7 +33,7 @@ class Outbox:
 
     def add(self, kind, title, body, signal_id=None, printed=None, paper=None):
         title = self.title(title, paper)
-        self.records.add_message(self.market, kind, title, body, signal_id)
+        self.records.add_message(self.market, kind, title, body, signal_id, self.now)
         self.lines.append(printed if printed is not None else f"{title}\n{body}")
 
     def flush(self):
@@ -51,6 +54,12 @@ class Outbox:
 
     def answer_due(self, count, signal_id):
         self.add("answer_due", "উত্তর বাকি", f"{count}টা order-এর উত্তর দেননি। App-এ জানান কী করলেন।", signal_id)
+
+    def result_due(self, count, signal_id):
+        self.add("answer_due", "ফল বাকি", f"{count}টা order দিয়েছেন, কিন্তু ফল জানাননি। App-এ জানান।", signal_id)
+
+    def answer_refused(self, symbol, signal_id):
+        self.add("warning", "সতর্কতা", f"{symbol} নিয়ে আপনার উত্তরটি নেওয়া যায়নি। App খুলে ঠিক করুন।", signal_id=signal_id)
 
     def loss_limit(self, stopped):
         rest = ("আপনি bot থামিয়ে রেখেছেন, তাই bot বেচতে বলবে না। শেয়ার নিজে দেখুন।" if stopped
@@ -81,16 +90,31 @@ class Outbox:
 
 
 def remind(records, cfg, now):
-    """One answer_due message per trade_date for orders still waiting for an answer. Returns the printed text or None."""
+    """One answer_due message per trade_date for orders still waiting for an answer, and one on every trading day while a
+    placed order has no result. Returns the printed text or None."""
     opens = time.fromisoformat(cfg["opens"]) if "opens" in cfg else None
-    today = now.astimezone(opens.tzinfo if opens else DHAKA).date().isoformat()
+    local = now.astimezone(opens.tzinfo if opens else DHAKA)
+    today = local.date().isoformat()
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    trading_day = signals.WEEKDAYS[local.weekday()] in cfg.get("trading_days", signals.WEEKDAYS)
     with records.transaction():
         records.lock_reminder(cfg["name"])
-        waiting = records.unanswered(cfg["name"], today)
-        if not waiting or records.reminded(cfg["name"], waiting[0][1]):
-            return None
-        box = Outbox(records, cfg, paper=False)  # only alert asks for answers
-        box.answer_due(len(waiting), waiting[0][0])
+        # Signals of an earlier paper book, or from before a restart.
+        old = {i for book in ("paper", "real") for i in (records.get_state(cfg["name"], book) or {}).get("ignore", [])}
+        box = Outbox(records, cfg, paper=False, now=now)
+        for placed, add in ((False, box.answer_due), (True, box.result_due)):
+            rows = [r for r in records.unanswered(cfg["name"], today, placed) if r[0] not in old]
+            if not rows:
+                continue
+            if placed:  # its money stays reserved, so this comes back until the result is there
+                due = trading_day and not records.reminded_between(cfg["name"], "ফল বাকি", midnight, midnight + timedelta(days=1))
+            else:
+                due = not records.reminded(cfg["name"], rows[0][1])
+            if due:
+                box.paper = rows[0][2] == "paper"  # a rehearsal with fake money says so
+                add(len(rows), rows[0][0])
+    if not box.lines:
+        return None
     text = "\n".join(box.lines)
     box.flush()
     return text

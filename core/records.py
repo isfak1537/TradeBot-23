@@ -170,10 +170,13 @@ class Records:
                         (market, h, date, numeric(equity)))
 
     def paper_day_count(self, market, h):
-        return self.db.execute("SELECT count(*) FROM paper_days WHERE market=%s AND strategy_hash=%s", (market, h)).fetchone()[0]
+        return len(self.paper_days(market, h))
 
     def paper_days(self, market, h):
-        rows = self.db.execute("SELECT date, equity FROM paper_days WHERE market=%s AND strategy_hash=%s ORDER BY date", (market, h))
+        """Days from the date the paper book started; all of them when the book has no start date."""
+        since = (self.get_state(market) or {}).get("since")
+        rows = self.db.execute("SELECT date, equity FROM paper_days WHERE market=%s AND strategy_hash=%s "
+                               "AND date >= coalesce(%s::date, '-infinity') ORDER BY date", (market, h, since))
         return [(d.isoformat(), float(e)) for d, e in rows]
 
     def add_order(self, market, mode, fill):
@@ -187,6 +190,19 @@ class Records:
                                (key, market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]), numeric(fill["price"]),
                                 mode, fill["reason"], ret))
         return done.rowcount == 1
+
+    def put_fill(self, signal_id, market, mode, fill):
+        """The fill that the client reported for one signal. A corrected answer updates its row."""
+        ret = None if fill.get("ret") is None else numeric(fill["ret"])
+        self.db.execute("INSERT INTO orders (key, market, date, symbol, side, qty, price, mode, reason, ret) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (key) DO UPDATE SET "
+                        "qty = excluded.qty, price = excluded.price, ret = excluded.ret",
+                        (f"sig:{signal_id}", market, fill["date"], fill["symbol"], fill["side"], int(fill["qty"]),
+                         numeric(fill["price"]), mode, fill["reason"], ret))
+
+    def void_fill(self, signal_id):
+        """The client says this order was not filled after all. The bot deletes nothing: a row with qty 0 is not a trade."""
+        self.db.execute("UPDATE orders SET qty = 0, ret = NULL WHERE key = %s", (f"sig:{signal_id}",))
 
     def orders(self, market):
         """[(date, symbol, side, qty, price, mode, reason)]"""
@@ -338,9 +354,9 @@ class Records:
 
     # ---- the outbox, the runs and the safety row
 
-    def add_message(self, market, kind, title, body, signal_id=None):
-        self.db.execute("INSERT INTO messages (market, kind, title, body, signal_id) VALUES (%s,%s,%s,%s,%s)",
-                        (market, kind, title, body, signal_id))
+    def add_message(self, market, kind, title, body, signal_id=None, created=None):
+        self.db.execute("INSERT INTO messages (market, kind, title, body, signal_id, created) "
+                        "VALUES (%s,%s,%s,%s,%s,coalesce(%s, now()))", (market, kind, title, body, signal_id, created))
 
     def messages(self, market):
         with self.db.cursor(row_factory=dict_row) as cur:
@@ -358,17 +374,31 @@ class Records:
         """Inside a transaction: two reminders of one market never run at once."""
         self.db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"tradebot-remind:{market}",))
 
-    def unanswered(self, market, today):
-        """[(id, trade_date)] of waiting orders that need an answer, newest trade_date first."""
-        rows = self.db.execute("SELECT id, trade_date FROM signals WHERE market=%s AND state = 'waiting' AND needs_confirm "
-                               'AND NOT low_balance AND news_result <> \'block\' AND trade_date <= %s ORDER BY trade_date DESC, id COLLATE "C"',
-                               (market, today))
-        return [(i, d.isoformat()) for i, d in rows]
+    def unanswered(self, market, today, placed=False):
+        """[(id, trade_date, mode)] of orders that need an answer, newest trade_date first. placed: those the client
+        placed and has not yet reported a result for."""
+        which = "state = 'placed'" if placed else "state = 'waiting' AND NOT low_balance AND news_result <> 'block'"
+        rows = self.db.execute(f"SELECT id, trade_date, mode FROM signals WHERE market=%s AND {which} AND needs_confirm "
+                               'AND trade_date <= %s ORDER BY trade_date DESC, id COLLATE "C"', (market, today))
+        return [(i, d.isoformat(), mode) for i, d, mode in rows]
 
     def reminded(self, market, trade_date):
+        """True when a reminder for waiting orders of this trade date exists."""
         return self.db.execute("SELECT 1 FROM messages m JOIN signals s ON s.id = m.signal_id "
-                               "WHERE m.market=%s AND m.kind = 'answer_due' AND s.trade_date=%s",
+                               "WHERE m.market=%s AND m.kind = 'answer_due' AND s.trade_date=%s AND strpos(m.title, 'ফল বাকি') = 0",
                                (market, trade_date)).fetchone() is not None
+
+    def reminded_between(self, market, title, start, end):
+        """True when a reminder with this title was written from start up to end."""
+        return self.db.execute("SELECT 1 FROM messages WHERE market=%s AND kind = 'answer_due' AND strpos(title, %s) > 0 "
+                               "AND created >= %s AND created < %s", (market, title, start, end)).fetchone() is not None
+
+    # ---- the client's answers
+
+    def signal_rows(self, market, modes, state=None):
+        """Signal rows of a book, in one state or in all."""
+        return self._rows("SELECT * FROM signals WHERE market=%s AND mode = ANY(%s) AND (%s::text IS NULL OR state = %s) "
+                          'ORDER BY trade_date, id COLLATE "C"', (market, modes, state, state))
 
     def start_run(self, command, market):
         return self.db.execute("INSERT INTO runs (command, market) VALUES (%s,%s) RETURNING id", (command, market)).fetchone()[0]

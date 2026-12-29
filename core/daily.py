@@ -6,9 +6,10 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from core import gate, news as newsdesk, notify, signals
+from core import gate, holdings, news as newsdesk, notify, signals
 from core.book import Book
 from core.config import path
+from core.records import BOOK_MODES
 
 HISTORY_DAYS = 200
 MIN_PAST_DATES = 60  # loaded price dates up to the last processed one, so the 50-day average is there when catching up
@@ -27,36 +28,46 @@ def order_line(o, currency):
 
 
 def fund(state, limit):
-    """The real book's money follows the client's limit upwards only. Added money is neither profit nor loss."""
+    """The real book's money follows the client's limit upwards only. Added money is neither profit nor loss.
+    limit_funded is the part of `funded` that came from the limit; the rest the client added by buying."""
     if state is None:
-        return {"cash": limit, "peak": limit, "equity": limit, "funded": limit}
-    extra = limit - state["funded"]
+        return {"cash": limit, "peak": limit, "equity": limit, "funded": limit, "limit_funded": limit}
+    state = dict({"limit_funded": state["funded"]}, **state)
+    extra = limit - state["limit_funded"]
     if extra <= 0:
         return state
-    return dict(state, **{k: state[k] + extra for k in ("cash", "peak", "equity", "funded")})
+    state.update({k: state[k] + extra for k in ("cash", "peak", "equity", "funded")}, limit_funded=limit)
+    if "log" in state:
+        state["log"] = state["log"] + [{"fund": extra}]
+    return state
 
 
-def unwatched(records, market):
+def unwatched(cfg, records):
     """(symbols, warning text) when the real book holds shares, for a run that does not use that book."""
-    held = (records.get_state(market, "real") or {}).get("positions")
+    view = holdings.view(cfg, records, "real")  # with answers no run has taken yet
+    held = view and view["positions"]
     if not held:
         return None
-    return list(held), "\n".join([f"[{market.upper()}] WARNING: the real book holds shares that this run does not watch.",
+    return list(held), "\n".join([f"[{cfg['name'].upper()}] WARNING: the real book holds shares that this run does not watch.",
                       "The bot gives NO sell signal for them:"] + [f"  {s}: {p['qty']}" for s, p in held.items()])
 
 
-def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet=(), restart=False):
+def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet=(), restart=False, answers=None):
     """Run the book over each date in order. In the real book an order the client never received does not fill:
     signals from missed days are only listed, and kill switch sells wait until this report has shown them.
     missed(date, orders, low_balance) gets those signals, and valued(date) is called after every date.
     Dates in `quiet` give no signal (Stop). restart: the client resumed a halted book, so the loss limit is measured from
-    the value before the newest date. Returns whether the loss limit was hit in these dates, too."""
-    received = list(book.pending)
+    the value before the newest date. Returns whether the loss limit was hit in these dates, too.
+    With confirmations, answers(date) takes the client's answers in before each date is valued, and no order is carried
+    from one date to the next."""
+    received = [] if book.confirm else list(book.pending)
     fills, events, unsent, held_back = [], [], [], []
     hit = False
     for d in todo:
         if restart and d == todo[-1]:
-            book.halted, book.peak = False, book.equity_prev
+            book.restart_peak()
+        if answers:
+            answers(d)
         was_halted = book.halted
         bars = {s: frames[s].loc[d] for s in universe if s in frames and d in frames[s].index}
         day_fills, _, day_events = book.step(d, bars, frames, universe, strategy, quiet=d in quiet)
@@ -64,7 +75,7 @@ def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet
         fills += day_fills
         events += [(d, e) for e in day_events]
         valued(d)
-        if not real or d == todo[-1]:
+        if not (real or book.confirm) or d == todo[-1]:
             continue
         new = [o for o in book.pending if all(o is not r for r in received)]
         # A received sell stays until it fills, also when the kill switch has just replaced the waiting orders.
@@ -72,7 +83,7 @@ def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet
         for o in new:
             if o["why"] != "kill switch":
                 unsent.append((d, o["side"], o["sym"], o["why"]))
-            elif o["sym"] not in {r["sym"] for r in received}:
+            elif not book.confirm and o["sym"] not in {r["sym"] for r in received}:
                 held_back.append(o)
         unsent += [(d, "BUY", x["sym"], x["why"]) for x in book.low_balance]
         missed(d, [o for o in new if o["why"] != "kill switch"], book.low_balance)
@@ -143,7 +154,7 @@ def safety_row(cfg, appr, records, checks, mode, h):
             "total_loss_limit_pct": round(cfg["kill_drawdown"] * 100, 4),
             "stop_value": book["peak"] * (1 - cfg["kill_drawdown"]) if book else None,
             "capital_used": sum(p["qty"] * p["px"] for p in positions.values()) * (1 + cfg["fee"]),
-            "paper_days": records.paper_day_count(cfg["name"], h),
+            "paper_days": gate.paper_days(cfg, records, h),
             "paper_days_required": int(appr.get("paper_days_required", 20))}
 
 
@@ -167,7 +178,7 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
 
     box = notify.Outbox(records, cfg, paper=mode == "paper")
     # Saved and printed before anything that can stop the run, so the warning is never lost.
-    warning = None if real else unwatched(records, cfg["name"])
+    warning = None if real else unwatched(cfg, records)
     if warning:
         box.warning(*warning)
         box.flush()
@@ -219,7 +230,7 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
     return text, problem
 
 
-def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name):
+def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name, today=None):
     """One book over the dates it has not processed. It reads and computes, and writes nothing, so it can also tell
     before the news step which shares will need news. Returns None when the newest date is already processed."""
     name = cfg["name"].upper()
@@ -227,20 +238,51 @@ def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name):
     dates = sorted({d for df in data.values() for d in df["date"]})
     latest = dates[-1]
     state = records.get_state(cfg["name"], book_name)
+    paper = records.get_state(cfg["name"])
+    # A paper book made with the other paper_confirm setting ends here, and a new one starts.
+    switched = not real and paper is not None and bool(paper.get("confirm")) != bool(cfg.get("paper_confirm"))
+    old_date = None
     if book_name == "nonews":  # the paper book without news: a fresh copy whenever the two are not at the same date
-        paper = records.get_state(cfg["name"])
-        if state is None or state.get("last_date") != (paper or {}).get("last_date"):
-            state = copy.deepcopy(paper)
+        if switched or state is None or state.get("last_date") != (paper or {}).get("last_date"):
+            state = None if switched else copy.deepcopy(paper)
+    elif switched:
+        old_date, state = paper.get("last_date", ""), None
     # The client's limit applies to real money only. Paper and backtest run without it.
     limit = records.capital_limit(cfg["name"]) if real else None
     if real and limit is None:  # the gate refuses real modes without one
         raise SystemExit(f"[{name}] no capital limit. Nothing was done.")
     if real:
         state = fund(state, limit)
-    book = Book(cfg, plugin, state, limit=limit)
+    confirm = book_name != "nonews" and (mode == "alert" if real else bool(cfg.get("paper_confirm")))
+    book = Book(cfg, plugin, state, limit=limit, confirm=confirm)
     if latest <= book.last_date:
         return None
-    s = SimpleNamespace(book=book, state=state, last_date=book.last_date, stuck=None)
+    s = SimpleNamespace(book=book, state=state, last_date=book.last_date, stuck=None, switched=switched)
+    if switched and book_name == "paper":
+        today = date.today().isoformat() if today is None else today
+        # Its own first date; when the old book already had that date, the day of the switch, so that day is not counted.
+        book.kept = {"since": today if old_date >= latest else latest,
+                     "ignore": [r["id"] for r in records.signal_rows(cfg["name"], BOOK_MODES["paper"])]}
+    ignore = set(book.kept.get("ignore", []))
+    taken = {"changed": [], "refused": [], "notes_answers": []}
+    answers = None
+    if confirm:
+        counted = ignore | set(book.kept.get("counted", []))
+
+        def rows(state):
+            return [r for r in records.signal_rows(cfg["name"], BOOK_MODES[book_name], state) if r["id"] not in counted]
+
+        for r in rows("placed"):
+            if r["side"] == "BUY":
+                money = r["one_share_cost"] if r["low_balance"] else r["available"]
+                book.reserved[r["symbol"]] = book.reserved.get(r["symbol"], 0.0) + (money or 0.0)
+        answered = rows(None)  # take uses the filled ones, and the skipped ones it had taken before
+
+        def answers(d):
+            changed, refused, notes = book.take([r for r in answered if r["trade_date"] <= d or d == good[-1]])
+            taken["changed"] += [k for k in changed if k not in taken["changed"]]
+            taken["refused"] += refused
+            taken["notes_answers"] += notes
     flag = records.flags(cfg["name"])
     stopped = bool(flag and flag["stopped"])
     marker = flag["resumed_at"] if flag else None
@@ -257,7 +299,8 @@ def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name):
         gap = f"The gap is too long: the last processed date is {book.last_date} and the loaded history cannot cover it."
         if real and book.positions:
             held = [f"  {sym}: {p['qty']}" for sym, p in book.positions.items()]
-            s.stuck = ([gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held,
+            fix = [f"Then run: python run.py restart {cfg['name']}"] if book.confirm else []
+            s.stuck = ([gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held + fix,
                        "অনেক দিন চালু ছিল না, তাই bot কিছু বদলায়নি")
             return s
         dropped = [o["sym"] for o in book.pending if o["side"] == "BUY"]
@@ -284,22 +327,23 @@ def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name):
         missed_rows.extend(signals.rows(cfg, book, mode, d, orders, low_balance, state="expired"))
 
     def valued(d):
-        values.append((d, book.equity_prev, book.cash))
+        values.append((d, book.equity_prev, book.cash, book.funded))
 
     # Stopped: no date gives a signal. Just resumed: only the newest date does.
     quiet = set(good) if stopped else set(good[:-1]) if resumed else set()
     fills, events, unsent, hit = catch_up(book, good, frames, universe, strategy, real, missed, valued,
-                                          quiet=quiet, restart=resumed and book.halted)
+                                          quiet=quiet, restart=resumed and book.halted, answers=answers)
     events = [f"{d}: {e}" if len(good) > 1 else e for d, e in events]
     s.__dict__.update(stopped=stopped, marker=marker, dropped_by_stop=dropped_by_stop, notes=notes, good=good, bad=bad,
                       have=have, last=last, frames=frames, fills=fills, events=events, unsent=unsent, hit=hit,
-                      missed=missed_rows, values=values)
+                      missed=missed_rows, values=values, **taken)
     return s
 
 
 def look(cfg, plugin, strategy, records, universe, data, today, mode, claude):
     """The news step: find the shares with a dry run of the book, then ask Claude about them."""
-    s = step_book(cfg, plugin, strategy, records, universe, data, mode, "real" if mode in ("alert", "live") else "paper")
+    book_name = "real" if mode in ("alert", "live") else "paper"
+    s = step_book(cfg, plugin, strategy, records, universe, data, mode, book_name, today)
     if s is None or s.stuck or s.stopped:
         return newsdesk.Findings(claude, today)
     buys = [o["sym"] for o in s.book.pending if o["side"] == "BUY"] + [x["sym"] for x in s.book.low_balance]
@@ -312,8 +356,10 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     real = mode in ("alert", "live")
     book_name = "real" if real else "paper"
     # The paper book without news is stepped first: it starts as a copy of the paper book before this run.
-    twin = None if real else step_book(cfg, plugin, strategy, records, universe, data, mode, "nonews")
-    s = step_book(cfg, plugin, strategy, records, universe, data, mode, book_name)
+    # With confirmations it does not run: nothing fills without the client, so it could not differ.
+    rehearsal = not real and bool(cfg.get("paper_confirm"))
+    twin = None if real or rehearsal else step_book(cfg, plugin, strategy, records, universe, data, mode, "nonews")
+    s = step_book(cfg, plugin, strategy, records, universe, data, mode, book_name, today)
     if s is None:
         print(f"[{name}] already processed {records.get_state(cfg['name'], book_name)['last_date']}; "
               "run again after the next close")
@@ -327,10 +373,21 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     frames, fills, events, unsent, hit, notes = s.frames, s.fills, s.events, s.unsent, s.hit, s.notes
     marker, dropped_by_stop, missed_rows = s.marker, s.dropped_by_stop, s.missed
     many = len(good) > 1
-    without = {d: value for d, value, _ in twin.values} if twin and not twin.stuck else {}
-    for d, value, cash in s.values:
-        records.put_equity(cfg["name"], book_name, mode, d, value, cash, state["funded"] if real else cfg["start_cash"],
+    without = {d: value for d, value, _, _ in twin.values} if twin and not twin.stuck else {}
+    for d, value, cash, funded in s.values:
+        records.put_equity(cfg["name"], book_name, mode, d, value, cash, funded if real or book.confirm else cfg["start_cash"],
                            without=without.get(d))
+    if s.switched:
+        records.expire_signals(cfg["name"], "paper")
+    for key in s.changed:  # what the client reported, also in the list of trades
+        t, row = book.taken.get(key), records.signal(key)
+        if t is None:  # taken back
+            records.void_fill(key)
+            continue
+        records.put_fill(key, cfg["name"], row["mode"], dict(t, symbol=t["sym"], reason=row["reason"]))
+    for row, _ in s.refused:
+        box.answer_refused(row["symbol"], row["id"])
+    ignore = set(book.kept.get("ignore", []))
     recorded = 0
     for fl in fills:
         if records.add_order(cfg["name"], mode, fl):
@@ -342,7 +399,7 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     behind = {row["id"]: newsdesk.mark(records, cfg, findings, row, mode) for row in current}
     for row in missed_rows:  # never checked
         row["news_result"], row["news_reason"] = newsdesk.decide(cfg, row["side"], mode, False, [])
-    if not real:  # in the real book only the client's answer makes a row "filled"
+    if not real and not book.confirm:  # with confirmations only the client's answer makes a row "filled"
         for fl in fills:
             # A buy is tried only at the first open after its signal; a sell waits until it can be done.
             if fl["side"] == "SELL" or fl["date"] == good[0]:
@@ -355,7 +412,7 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         found = records.latest_issue(row["id"])
         if found is None:
             new.append(row)
-        elif found[1] == "expired":
+        elif found[1] == "expired" or found[0] in ignore:  # a row of an earlier book does not count
             new.append(dict(row, id=f"{row['id']}-{found[2] + 1}"))
             behind[new[-1]["id"]] = behind[row["id"]]
         elif found[1] == "waiting":  # the row is kept; only a stricter news result reaches it
@@ -380,12 +437,15 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     saved = book.state()
     saved["seen_resume"] = marker
     if real:
-        saved["funded"] = state["funded"]
+        saved["funded"] = book.funded
     records.put_state(cfg["name"], saved, book_name)
     if twin and not twin.stuck:
         records.put_state(cfg["name"], dict(twin.book.state(), seen_resume=twin.marker), "nonews")
     lines.insert(1, f"Prices of {last} · data check {have[last]}/{len(universe)}")
     lines += notes
+    if s.switched:
+        lines.append(f"A new paper book was started with {cfg['currency']} {cfg['start_cash']:,.0f}, because paper_confirm was "
+                     f"switched {'on' if book.confirm else 'off'}. Waiting orders of the old book expired.")
     lines += ["News: no calls, Stop is on"] if stopped and findings.claude else findings.lines()
     if many:
         lines.append(f"Caught up {len(good)} dates: {', '.join(good)}")
@@ -394,15 +454,21 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         lines.append("Stop is on: no buy and no sell signal. Nothing is sold; look after the shares yourself.")
     if dropped_by_stop:
         lines.append("Dropped because of Stop: " + ", ".join(f"{o['side']} {o['sym']}" for o in dropped_by_stop))
-    if mode == "paper":
+    if mode == "paper" and book.confirm:
+        lines.append("Not counted as a paper day: paper_confirm is on (a rehearsal)")
+    elif mode == "paper":
         # Only a run on the price date itself counts. A caught-up date never does, nor a day with Stop on.
         if stopped:
             lines.append("Not counted as a paper day: Stop is on")
         elif last == today:
             records.add_paper_day(cfg["name"], h, last, book.equity_prev)
-            lines.append(f"Paper day {records.paper_day_count(cfg['name'], h)} of {int(appr.get('paper_days_required', 20))}")
+            saved_count = records.paper_day_count(cfg["name"], h)
+            lines.append(f"Paper day {saved_count} of {int(appr.get('paper_days_required', 20))}")
         else:
             lines.append(f"Not counted as a paper day: prices are of {last}")
+    if s.notes_answers or s.refused:
+        lines += ["", "Your answers:"] + [f"  {n}" for n in s.notes_answers]
+        lines += [f"  {row['side']} {row['symbol']}: not taken, {why}" for row, why in s.refused]
     if events:
         lines += ["", "Since the last run:" if many else "Today:"] + [f"  {e}" for e in events]
     if unsent:
@@ -413,6 +479,10 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     lines += [order_line(o, cfg["currency"]) for o in listed] or ["  none"]
     if answered:
         lines.append("Already answered, not listed again: " + ", ".join(sorted(f"{side} {sym}" for sym, side in answered)))
+    if book.confirm:
+        placed = [r for r in records.signal_rows(cfg["name"], BOOK_MODES[book_name], "placed") if r["id"] not in ignore]
+        if placed:
+            lines.append("Waiting for a result: " + ", ".join(f"{r['side']} {r['symbol']}" for r in placed))
     short = [x for x in book.low_balance if x["sym"] not in blocked]
     if short:
         lines += ["", "Suggested, low balance:"]
@@ -423,7 +493,7 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     lines += ["", "Open positions:"]
     lines += [f"  {k}: {p['qty']} @ {p['px']:.2f} (now {book.last_close.get(k, p['px']):.2f})" for k, p in book.positions.items()] or ["  none"]
     eq = book.equity_prev
-    start_value = state["funded"] if real else cfg["start_cash"]
+    start_value = book.funded if real or book.confirm else cfg["start_cash"]
     lines += ["", f"Value {cfg['currency']} {eq:,.0f} · cash {book.cash:,.0f} · change {(eq / start_value - 1) * 100:+.2f}%"]
     if without:
         lines.append(f"Without news: {cfg['currency']} {without[last]:,.0f}")

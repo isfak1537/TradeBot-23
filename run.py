@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import backtest, config, daily, gate, news, notify, strategy as strat  # noqa: E402
+from core import backtest, config, daily, gate, news, notify, restart, strategy as strat  # noqa: E402
 from core.records import Records, migrate  # noqa: E402
 
 
@@ -54,10 +54,41 @@ def resume(records, market):
                          "not_stopped": "not stopped and not halted; nothing changed."}[result])
 
 
+def parse_holdings(lines):
+    """[(symbol, shares, average price)] from lines like "GP 10 250.5", up to the first empty line."""
+    out = []
+    for line in lines:
+        if not line.strip():
+            break
+        try:
+            symbol, shares, price = line.split()
+            shares, price = int(shares), float(price)
+        except ValueError:
+            raise SystemExit(f"Not understood: '{line}'. Write: SYMBOL SHARES PRICE. Nothing was done.") from None
+        symbol = symbol.upper()
+        if shares <= 0 or not 0 < price < math.inf or any(symbol == s for s, _, _ in out):
+            raise SystemExit(f"Refused: '{line}'. Shares and price must be above 0, each share once. Nothing was done.")
+        out.append((symbol, shares, price))
+    return out
+
+
+def restart_market(records, market):
+    cfg, plugin, _, _ = setup(market)
+    print("Enter the shares the client really holds, one per line: SYMBOL SHARES AVERAGE_PRICE. An empty line ends.")
+    entries = parse_holdings(iter(input, ""))
+
+    def agree(text):
+        print(text)
+        return input("Type yes to save this: ").strip() == "yes"
+
+    data = restart.load(cfg, plugin, records, entries)
+    print("Saved." if restart.restart(cfg, plugin, records, data, entries, agree) else "Nothing was changed.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Multi-market trading bot")
     ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate", "limit",
-                                        "stop", "resume", "remind", "news"])
+                                        "stop", "resume", "remind", "news", "restart"])
     ap.add_argument("market", nargs="?")
     ap.add_argument("amount", nargs="?", help="for limit only")
     a = ap.parse_args()
@@ -92,6 +123,9 @@ def command(a, rec):
     if a.command == "remind":
         if not notify.remind(rec, config.market(a.market), datetime.now(timezone.utc)):
             print(f"{a.market}: No reminder is due.")
+        return
+    if a.command == "restart":
+        restart_market(rec, a.market)
         return
     if a.command == "daily":
         def load():

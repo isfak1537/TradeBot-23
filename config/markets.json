@@ -6,6 +6,7 @@
     "trading_days": ["sun", "mon", "tue", "wed", "thu"],
     "opens": "10:00+06:00",
     "mode": "off",
+    "paper_confirm": false,
     "strategy": "sma_20_50",
     "fee": 0.004,
     "slot": 0.10,
@@ -30,6 +31,7 @@
     "trading_days": ["sun", "mon", "tue", "wed", "thu"],
     "opens": "10:00+06:00",
     "mode": "off",
+    "paper_confirm": false,
     "strategy": "sma_20_50",
     "fee": 0.004,
     "slot": 0.10,
@@ -48,6 +50,6 @@
     "cache_dir": "data/cache/cse",
     "z_list": "config/z_category.txt"
   },
-  "binance": {"plugin": "crypto", "mode": "off", "trading_days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "_note": "week 2"},
-  "us": {"plugin": "global_stocks", "mode": "off", "trading_days": ["mon", "tue", "wed", "thu", "fri"], "_note": "week 3"}
+  "binance": {"plugin": "crypto", "mode": "off", "paper_confirm": false, "trading_days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "_note": "week 2"},
+  "us": {"plugin": "global_stocks", "mode": "off", "paper_confirm": false, "trading_days": ["mon", "tue", "wed", "thu", "fri"], "_note": "week 3"}
 }

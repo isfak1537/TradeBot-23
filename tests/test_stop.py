@@ -184,12 +184,15 @@ class TestStoppedBook(StopBase):
         self.run_day("2026-12-16")
         self.assertTrue(self.filled())
 
-    def test_in_the_real_book_a_placed_order_still_fills_and_a_waiting_one_does_not(self):
+    def test_in_the_real_book_a_placed_order_is_held_only_once_its_result_is_reported(self):
         self.run_day("2026-12-14", "alert")
         placed = self.signals("waiting")[0]
         self.server("UPDATE signals SET state = 'placed' WHERE id = %s", (placed["id"],))
         self.stop()
         self.run_day("2026-12-15", "alert")
+        self.assertEqual(self.filled(), [])
+        self.server("UPDATE signals SET state = 'filled', filled_qty = 1, filled_price = 50 WHERE id = %s", (placed["id"],))
+        self.run_day("2026-12-16", "alert")
         self.assertEqual(self.filled(), [("2026-12-15", placed["symbol"], "BUY")])
 
     def test_missed_days_while_stopped_give_no_signal(self):
@@ -305,6 +308,9 @@ class TestSameIdAgain(StopBase):
     def late_sells(self, mode="paper"):
         """Sells for Thursday, issued from Tuesday's prices in a run made late on Wednesday."""
         self.run_day("2026-12-14", mode)
+        if mode == "alert":  # the client reports the buys, so there are shares to sell
+            self.server("UPDATE signals SET state = 'filled', filled_qty = 1, filled_price = last_close "
+                        "WHERE state = 'waiting'")
         self.script.buy, self.script.sell = False, True
         self.run_day("2026-12-16", mode, until="2026-12-15", now=at("2026-12-16", "15:00"))
         sells = self.signals("waiting")
@@ -392,6 +398,7 @@ class TestMessages(StopBase):
 
     def test_in_alert_the_bot_does_not_claim_that_an_order_was_filled(self):
         self.run_day("2026-12-14", "alert")
+        self.server("UPDATE signals SET state = 'filled', filled_qty = 1, filled_price = last_close WHERE state = 'waiting'")
         self.run_day("2026-12-15", "alert")
         self.assertTrue(self.filled())
         self.assertEqual(self.messages("order_filled"), [])
