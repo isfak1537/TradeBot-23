@@ -1,0 +1,22 @@
+# TradeBot-23. Install it by hand with: crontab deploy/crontab   (it replaces the account's whole crontab)
+#
+# THE SERVER'S TIME ZONE MUST BE Asia/Dhaka. All times below are Dhaka time, and some cron versions ignore CRON_TZ.
+#   Check with: timedatectl     Set with: sudo timedatectl set-timezone Asia/Dhaka
+#   Restart cron after a change of the time zone.
+#
+# No key, password or address belongs in this file. The human writes $HOME/tradebot.env (chmod 600), outside the
+# repository, with "export NAME=value" lines: DATABASE_URL, BACKUP_DATABASE_URL, BACKUP_CHECK_DATABASE_URL and, for the
+# news, ANTHROPIC_API_KEY. The folder TradeBot-23 is in $HOME, with its .venv inside. Make the folder logs/ once.
+
+SHELL=/bin/sh
+
+# minute hour day month weekday (0-4 is Sunday to Thursday)
+30 9  * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py news dse >> logs/dse.log 2>&1
+30 9  * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py news cse >> logs/cse.log 2>&1
+35 14 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py remind dse >> logs/dse.log 2>&1
+35 14 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py remind cse >> logs/cse.log 2>&1
+0  15 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py daily dse >> logs/dse.log 2>&1
+0  15 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py daily cse >> logs/cse.log 2>&1
+30 15 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py watchdog dse >> logs/dse.log 2>&1
+30 15 * * 0-4  . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py watchdog cse >> logs/cse.log 2>&1
+0  2  * * *    . "$HOME/tradebot.env" && cd "$HOME/TradeBot-23" && .venv/bin/python run.py backup >> logs/backup.log 2>&1

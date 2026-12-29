@@ -156,6 +156,26 @@ Only for a market with a broker connection. DSE and CSE have none, and nothing c
 - `runs.command` is `daily` or `news`. `last_run` in `/v1/home` comes only from the newest `daily` row, because a news
   check brings no new prices.
 
+## Schedule, watchdog and backup
+
+`deploy/crontab` starts everything, in Dhaka time; the server's time zone must be Asia/Dhaka.
+
+- Only one `run.py daily` of a market runs at a time (a session advisory lock). A second one prints that a run is
+  already going, changes nothing, writes no `runs` row and no message, and ends without an error.
+- `run.py watchdog <market>`: on a trading day in the market's time zone, when no `daily` run with `ok` finished today,
+  it writes one `run_failed` message, at most one per market and day. A `news` run does not count. A daily run that is
+  still going at 15:30 has not finished, so it is reported too. Nothing when the market is `off`.
+- `run.py backup` dumps the schema `tradebot` into `backups/` (custom format, mode 600), restores it into the check
+  database and compares the row count of every table with counts from the same snapshot. Only then is the file given its
+  name `tradebot-<date>-<time>-<microseconds>.dump`, and only then are older backups deleted: the newest 14 with that
+  kind of name stay, and no other file is ever touched.
+- It reads two addresses. `BACKUP_DATABASE_URL` is the database to back up, as `tradebot_owner`, which can read every
+  table. `BACKUP_CHECK_DATABASE_URL` is the check database, which must be named exactly `tradebot_restore_check`; every
+  other name is refused. Only its schema `tradebot` is dropped and restored. Neither address is printed.
+- A failed backup writes one `run_failed` message ("Backup হয়নি। দলনেতাকে জানান।") with `DATABASE_URL`, under the
+  first market of `config/markets.json`, and ends with an error. When the database is gone, it only prints that.
+- The backups are on the same machine as the database. A copy elsewhere is not made.
+
 ## Where the fields of docs/API.md come from
 
 | API | Source |

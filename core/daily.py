@@ -120,7 +120,16 @@ def run(cfg, appr, plugin, strategy, h, records, today=None, now=None, sleep=tim
 def start(cfg, records, load, today=None, now=None, sleep=time.sleep, news=None):
     """One daily run with its row in `runs`. The row is saved first, so that also a failure while loading is recorded.
     load() returns (approvals, plug-in, strategy, strategy hash). now stands in for the clock in tests; the trade date
-    is worked out when the run is saved, after the news step. news is a core.news_client.Claude, or None without a key."""
+    is worked out when the run is saved, after the news step. news is a core.news_client.Claude, or None without a key.
+    While another daily run of this market is going, this one changes nothing and returns None."""
+    with records.run_lock(cfg["name"]) as free:
+        if not free:
+            notify.show(f"[{cfg['name'].upper()}] A daily run is already going; this one does nothing")
+            return None
+        return _locked(cfg, records, load, today, now, sleep, news)
+
+
+def _locked(cfg, records, load, today, now, sleep, news):
     run_id = records.start_run("daily", cfg["name"])
     try:
         appr, plugin, strategy, h = load()

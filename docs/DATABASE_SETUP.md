@@ -155,8 +155,56 @@ bot, with `DATABASE_URL` set as in step 6:
 Use the Python of your environment, as above. Every limit is kept, and the newest one counts. A `max_capital` left in
 `config/approvals.json` is not read.
 
+## Backup
+
+`python run.py backup` needs PostgreSQL's `pg_dump` and `pg_restore`, of the server's version or newer, on the `PATH`.
+
+1. Once, the human creates the check database. It is separate from `tradebot` and holds nothing to keep:
+
+        createdb -O tradebot_owner tradebot_restore_check
+
+   On a Linux server: `sudo -u postgres createdb -O tradebot_owner tradebot_restore_check`. With psql:
+   `CREATE DATABASE tradebot_restore_check OWNER tradebot_owner;`
+
+2. Set two addresses, next to `DATABASE_URL`. No password goes into them; use `~/.pgpass`.
+
+        export BACKUP_DATABASE_URL="postgresql://tradebot_owner@localhost:5432/tradebot"
+        export BACKUP_CHECK_DATABASE_URL="postgresql://tradebot_owner@localhost:5432/tradebot_restore_check"
+
+3. Run `python run.py backup`. For the schedule, see the comments in `deploy/crontab`.
+
+## Restore a backup by hand
+
+This replaces the bot's data with that of the backup. Everything written after the backup is lost, also the client's
+answers and a later Stop. So first stop the cron jobs and the API server, and keep a copy of what is there now:
+
+    pg_dump --format=custom --schema=tradebot --file=before-restore.dump "postgresql://tradebot_owner@localhost:5432/tradebot"
+
+Look at the backup in the check database first, if you are not sure which file to take:
+
+    psql -d "postgresql://tradebot_owner@localhost:5432/tradebot_restore_check" -c "DROP SCHEMA IF EXISTS tradebot CASCADE"
+    pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
+        -d "postgresql://tradebot_owner@localhost:5432/tradebot_restore_check" backups/FILE.dump
+
+Then restore into `tradebot`. The old schema is renamed, not dropped, so nothing is lost if something goes wrong.
+Without `--no-owner` and `--no-privileges`, so that the users keep their rights:
+
+    psql -d "postgresql://tradebot_owner@localhost:5432/tradebot" -c "ALTER SCHEMA tradebot RENAME TO tradebot_before_restore"
+    pg_restore --exit-on-error --single-transaction \
+        -d "postgresql://tradebot_owner@localhost:5432/tradebot" backups/FILE.dump
+
+When the restore fails, nothing of it stays; give the old schema its name back:
+
+    psql -d "postgresql://tradebot_owner@localhost:5432/tradebot" -c "ALTER SCHEMA tradebot_before_restore RENAME TO tradebot"
+
+When it works, run `python run.py migrate` (step 5 above) and `python run.py status`, then start the cron jobs and the
+server again. If the client had pressed Stop after the backup, press it again: `python run.py stop all`. Keep
+`tradebot_before_restore` until you are sure; the lead drops it by hand, and it must be gone before another restore.
+
 ## Test database rule
 
 Tests erase data only in a database whose name starts with `tradebot` and ends with `_test`, written in
 `TEST_DATABASE_URL` itself. The user in that URL must be a PostgreSQL superuser, because tests drop and recreate
 what the other users own.
+The backup tests also create the database `tradebot_backup_check_test` when it is missing. They are skipped when
+`pg_dump` is missing or older than the server.

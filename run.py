@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import backtest, config, daily, gate, news, notify, restart, strategy as strat  # noqa: E402
+from core import backtest, backup, config, daily, gate, news, notify, restart, watchdog  # noqa: E402
+from core import strategy as strat  # noqa: E402
 from core.records import Records, migrate  # noqa: E402
 
 
@@ -88,13 +89,17 @@ def restart_market(records, market):
 def main():
     ap = argparse.ArgumentParser(description="Multi-market trading bot")
     ap.add_argument("command", choices=["backtest", "daily", "checks", "status", "migrate", "limit",
-                                        "stop", "resume", "remind", "news", "restart"])
+                                        "stop", "resume", "remind", "news", "restart",
+                                        "watchdog", "backup"])
     ap.add_argument("market", nargs="?")
     ap.add_argument("amount", nargs="?", help="for limit only")
     a = ap.parse_args()
     if a.command == "migrate":
         done = migrate()
         print(f"Applied migrations: {', '.join(map(str, done))}" if done else "The database is already up to date")
+        return
+    if a.command == "backup":  # it connects by itself, so that a database that is gone is still reported
+        backup.run(os.environ, config.path("backups"))
         return
     with contextlib.closing(Records()) as rec:
         command(a, rec)
@@ -123,6 +128,10 @@ def command(a, rec):
     if a.command == "remind":
         if not notify.remind(rec, config.market(a.market), datetime.now(timezone.utc)):
             print(f"{a.market}: No reminder is due.")
+        return
+    if a.command == "watchdog":
+        if not watchdog.check(config.market(a.market), rec, datetime.now(timezone.utc)):
+            print(f"{a.market}: The watchdog has nothing to report.")
         return
     if a.command == "restart":
         restart_market(rec, a.market)
