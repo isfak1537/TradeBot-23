@@ -1,0 +1,201 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tradebot_app/src/api.dart';
+import 'package:tradebot_app/src/config.dart';
+import 'package:tradebot_app/src/token_store.dart';
+
+import 'fake_server.dart';
+
+void main() {
+  group('server address', () {
+    test('https is accepted', () {
+      expect(parseApiUrl('https://api.example.com').toString(), 'https://api.example.com');
+      expect(parseApiUrl('https://api.example.com:8443/base').port, 8443);
+    });
+
+    test('plain http is accepted only for this computer', () {
+      for (final ok in ['http://localhost:8000', 'http://127.0.0.1:8000', 'http://[::1]:8000', 'http://LOCALHOST:8000']) {
+        expect(() => parseApiUrl(ok), returnsNormally, reason: ok);
+      }
+      for (final bad in [
+        'http://api.example.com',
+        'http://192.168.1.5:8000',
+        'http://localhost.evil.example',
+        'http://127.0.0.1.evil.example',
+        'http://10.0.2.2:8000',
+      ]) {
+        expect(() => parseApiUrl(bad), throwsA(isA<ApiUrlError>()), reason: bad);
+      }
+    });
+
+    test('empty, unknown scheme, no host and a password inside the address are refused', () {
+      for (final bad in ['', '   ', 'ftp://example.com', 'example.com', 'https://', 'https://user:pw@example.com', 'https://user@example.com', 'javascript:alert(1)']) {
+        expect(() => parseApiUrl(bad), throwsA(isA<ApiUrlError>()), reason: bad);
+      }
+    });
+
+    test('the error message never repeats the address', () {
+      try {
+        parseApiUrl('http://secret-host.example');
+        fail('should throw');
+      } on ApiUrlError catch (e) {
+        expect(e.toString(), isNot(contains('secret-host')));
+      }
+    });
+  });
+
+  group('token store', () {
+    setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+    test('secure store writes, reads and clears', () async {
+      final store = SecureTokenStore();
+      expect(await store.read(), isNull);
+      await store.write('abc');
+      expect(await store.read(), 'abc');
+      await store.clear();
+      expect(await store.read(), isNull);
+    });
+
+    test('an empty stored token counts as no token', () async {
+      FlutterSecureStorage.setMockInitialValues({'login_token': ''});
+      expect(await SecureTokenStore().read(), isNull);
+    });
+  });
+
+  group('api client', () {
+    test('login sends the name and password once and keeps only the token', () async {
+      final s = setup();
+      await s.api.login(goodUser, goodPassword);
+      expect(await s.tokens.read(), goodToken);
+      final call = s.server.calls('POST', '/v1/login').single;
+      expect(call.json, {'username': goodUser, 'password': goodPassword});
+      expect(call.headers.containsKey('authorization'), isFalse);
+      expect(call.headers['content-type'], contains('application/json'));
+    });
+
+    test('a wrong password gives WrongLogin and stores nothing', () async {
+      final s = setup();
+      await expectLater(s.api.login(goodUser, 'wrong-password-123'), throwsA(isA<WrongLogin>()));
+      expect(await s.tokens.read(), isNull);
+    });
+
+    test('too many failed logins gives TooManyAttempts', () async {
+      final s = setup()..server.tooMany = true;
+      await expectLater(s.api.login(goodUser, goodPassword), throwsA(isA<TooManyAttempts>()));
+    });
+
+    test('every later call carries the token', () async {
+      final s = setup(token: goodToken);
+      await s.api.home();
+      await s.api.orders(state: 'waiting');
+      expect(s.server.seen.map((x) => x.headers['authorization']), everyElement('Bearer $goodToken'));
+      expect(s.server.seen[1].query, {'state': 'waiting'});
+    });
+
+    test('no token stored: the call is not even sent, and the answer is LoginExpired', () async {
+      final s = setup();
+      await expectLater(s.api.home(), throwsA(isA<LoginExpired>()));
+      expect(s.server.seen, isEmpty);
+    });
+
+    test('a 401 clears the stored token and gives LoginExpired', () async {
+      final s = setup(token: goodToken)..server.tokenValid = false;
+      await expectLater(s.api.home(), throwsA(isA<LoginExpired>()));
+      expect(await s.tokens.read(), isNull);
+    });
+
+    test('no network gives NoConnection for both kinds of failure', () async {
+      for (final socket in [false, true]) {
+        final s = setup(token: goodToken)
+          ..server.offline = true
+          ..server.throwSocket = socket;
+        await expectLater(s.api.home(), throwsA(isA<NoConnection>()), reason: 'socket=$socket');
+        await expectLater(s.api.login(goodUser, goodPassword), throwsA(isA<NoConnection>()));
+        expect(await s.tokens.read(), goodToken, reason: 'a lost connection must not log the client out');
+      }
+    });
+
+    test('home and orders are read into models', () async {
+      final s = setup(token: goodToken);
+      final home = await s.api.home();
+      expect(home.map((m) => m.market), ['dse', 'us']);
+      expect(home.first.mode, 'paper');
+      expect(home.first.lastRun.ok, isTrue);
+      expect(home.first.lastRun.finishedAt, '2026-12-28T15:02:00+06:00');
+      final orders = await s.api.orders(state: 'waiting');
+      expect(orders.length, 5);
+      final low = orders.firstWhere((o) => o.lowBalance);
+      expect((low.suggestedQty, low.available, low.oneShareCost), (0, 200.0, 540.15));
+      final sell = orders.firstWhere((o) => o.side == 'SELL');
+      expect((sell.available, sell.oneShareCost), (null, null));
+    });
+
+    test('confirm sends exactly the filled quantity and price', () async {
+      final s = setup(token: goodToken);
+      final done = await s.api.confirmFilled('dse-2026-12-29-DEMOA-BUY', 30, 331.5);
+      expect(s.server.calls('POST', '/v1/orders/dse-2026-12-29-DEMOA-BUY/confirm').single.json,
+          {'state': 'filled', 'qty': 30, 'price': 331.5});
+      expect((done.state, done.filledQty, done.filledPrice), ('filled', 30, 331.5));
+    });
+
+    test('skip sends the reason', () async {
+      final s = setup(token: goodToken);
+      await s.api.skip('dse-2026-12-29-DEMOA-BUY', 'Price moved too much');
+      expect(s.server.calls('POST', '/v1/orders/dse-2026-12-29-DEMOA-BUY/skip').single.json, {'reason': 'Price moved too much'});
+    });
+
+    test('an order id is encoded in the path', () async {
+      final s = setup(token: goodToken);
+      await expectLater(s.api.order('a/b c?x=1'), throwsA(isA<ApiProblem>()));
+      expect(s.server.seen.single.path, isNot(contains(' ')));
+      expect(s.server.seen.single.query, isEmpty);
+    });
+
+    test('a 409 gives ApiProblem with the code, and the message is kept', () async {
+      final s = setup(token: goodToken)..server.failWith = 'not_allowed';
+      try {
+        await s.api.skip('dse-2026-12-29-DEMOA-BUY', 'x');
+        fail('should throw');
+      } on ApiProblem catch (e) {
+        expect(e.status, 409);
+        expect(e.code, 'not_allowed');
+      }
+    });
+
+    test('an answer that is not JSON gives ApiProblem, never a crash', () async {
+      for (final garbage in ['<html>Bad gateway</html>', '', '[1, 2', 'null']) {
+        final s = setup(token: goodToken)..server.garbage = garbage;
+        await expectLater(s.api.home(), throwsA(isA<ApiProblem>()), reason: garbage);
+        await expectLater(s.api.orders(), throwsA(isA<ApiProblem>()), reason: garbage);
+        expect(await s.tokens.read(), goodToken);
+      }
+    });
+
+    test('a server error (500) gives ApiProblem and keeps the login', () async {
+      final s = setup(token: goodToken)..server.garbage = 'oops';
+      await expectLater(s.api.confirmFilled('x', 1, 1.0), throwsA(isA<ApiProblem>()));
+      expect(await s.tokens.read(), goodToken);
+    });
+
+    test('logout removes the token and sends nothing to the server', () async {
+      final s = setup(token: goodToken);
+      await s.api.logout();
+      expect(await s.tokens.read(), isNull);
+      expect(s.server.seen, isEmpty);
+    });
+
+    test('the password is never part of a later request or a thrown error', () async {
+      final s = setup();
+      Object? error;
+      try {
+        await s.api.login(goodUser, 'wrong-password-secret-xyz');
+      } catch (e) {
+        error = e;
+      }
+      expect(error.toString(), isNot(contains('wrong-password-secret-xyz')));
+      final s2 = setup(token: goodToken);
+      await s2.api.home();
+      expect(s2.server.seen.map((x) => x.body + x.path + x.query.toString()), isNot(contains(contains(goodPassword))));
+    });
+  });
+}

@@ -1,0 +1,99 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'api.dart';
+import 'screens/login_screen.dart';
+import 'screens/main_screen.dart';
+import 'session.dart';
+import 'strings.dart';
+import 'theme.dart';
+
+/// The whole app. It opens Main when a login token is stored, and Login when not.
+class TradeBotApp extends StatefulWidget {
+  const TradeBotApp({super.key, required this.api, this.now});
+
+  final ApiClient api;
+  final DateTime Function()? now;
+
+  @override
+  State<TradeBotApp> createState() => _TradeBotAppState();
+}
+
+enum _Stage { starting, loggedOut, loggedIn }
+
+class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
+  final _navigator = GlobalKey<NavigatorState>();
+  _Stage _stage = _Stage.starting;
+  bool _expired = false;
+  late final Session _session = Session(api: widget.api, now: widget.now ?? DateTime.now, onExpired: _expire);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _start();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The phone may keep the app in the background for hours, and the client leaves on purpose to place the order
+  /// at the broker. On coming back, every screen stays where it is: Main and Order ask the server again, Confirm
+  /// and Skip keep what was typed.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || _stage != _Stage.loggedIn) return;
+    _session.resumes.value++;
+  }
+
+  Future<void> _start() async {
+    final token = await widget.api.tokens.read();
+    if (!mounted) return;
+    setState(() => _stage = token == null ? _Stage.loggedOut : _Stage.loggedIn);
+  }
+
+  /// Any screen calls this when the server says the login is no longer valid.
+  void _expire() {
+    _navigator.currentState?.popUntil((r) => r.isFirst);
+    if (mounted) {
+      setState(() {
+        _expired = true;
+        _stage = _Stage.loggedOut;
+      });
+    }
+  }
+
+  Future<void> _logout() async {
+    await widget.api.logout(); // removes the token from the phone
+    _navigator.currentState?.popUntil((r) => r.isFirst);
+    if (mounted) {
+      setState(() {
+        _expired = false;
+        _stage = _Stage.loggedOut;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'TradeBot-23',
+        navigatorKey: _navigator,
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(),
+        builder: (context, child) => SessionScope(session: _session, child: child!),
+        home: switch (_stage) {
+          _Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
+          _Stage.loggedOut => LoginScreen(
+              key: ValueKey('login-$_expired'),
+              notice: _expired ? Words.sessionExpired : null,
+              onLoggedIn: () => setState(() {
+                _expired = false;
+                _stage = _Stage.loggedIn;
+              }),
+            ),
+          _Stage.loggedIn => MainScreen(onLogout: _logout),
+        },
+      );
+}

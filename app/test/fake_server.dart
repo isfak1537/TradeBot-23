@@ -1,0 +1,206 @@
+// A stand-in for the real server, so no test touches the internet. It follows docs/API.md.
+// Every symbol, price and headline is invented.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:tradebot_app/src/api.dart';
+import 'package:tradebot_app/src/token_store.dart';
+
+const goodToken = 'test-token-not-real';
+const goodUser = 'client';
+const goodPassword = 'example-only-password';
+final base = Uri.parse('https://api.example.com');
+
+Map<String, dynamic> order(
+  String id, {
+  String market = 'dse',
+  String symbol = 'DEMOA',
+  String side = 'BUY',
+  String state = 'waiting',
+  int qty = 30,
+  double close = 330.0,
+  bool low = false,
+  double? available = 10000.0,
+  double? oneShare = 331.32,
+  String news = 'buy',
+  bool needsConfirm = true,
+  num filledQty = 0,
+  double? filledPrice,
+  String reason = '20-day average crossed above 50-day',
+  String? newsReason,
+  List<Map<String, dynamic>> newsItems = const [],
+  bool? newsChecked = true,
+}) =>
+    {
+      'id': id,
+      'market': market,
+      'currency': market == 'us' ? 'USD' : 'BDT',
+      'trade_date': '2026-12-29',
+      'symbol': symbol,
+      'side': side,
+      'suggested_qty': qty,
+      'last_close': close,
+      'low_balance': low,
+      'available': side == 'BUY' ? available : null,
+      'one_share_cost': side == 'BUY' ? oneShare : null,
+      'state': state,
+      'filled_qty': filledQty,
+      'filled_price': filledPrice,
+      'news_result': news,
+      'needs_confirm': needsConfirm,
+      'reason': reason,
+      'news_reason': newsReason,
+      'news_checked': ?newsChecked,
+      'news': newsItems,
+      'claude_suggestion': null,
+    };
+
+Map<String, dynamic> market(String name, {String mode = 'paper', bool ok = true, int waiting = 0}) => {
+      'market': name,
+      'currency': name == 'us' ? 'USD' : 'BDT',
+      'mode': mode,
+      'stopped': false,
+      'halted': false,
+      'prices_date': '2026-12-28',
+      'value': 100450.0,
+      'cash': 80250.0,
+      'change_pct': 0.45,
+      'orders_waiting': waiting,
+      'last_run': {
+        'ok': ok,
+        'finished_at': '2026-12-28T15:02:00+06:00',
+        'message': ok ? '' : 'Data check failed',
+      },
+    };
+
+class Seen {
+  Seen(this.method, this.path, this.query, this.headers, this.body);
+  final String method;
+  final String path;
+  final Map<String, String> query;
+  final Map<String, String> headers;
+  final String body;
+  Map<String, dynamic> get json => body.isEmpty ? {} : jsonDecode(body) as Map<String, dynamic>;
+}
+
+class FakeServer {
+  FakeServer() {
+    client = MockClient(_handle);
+  }
+
+  late final MockClient client;
+  final List<Seen> seen = [];
+
+  bool offline = false;
+  bool throwSocket = false; // true: throw dart:io SocketException, false: http.ClientException
+  bool tokenValid = true;
+  bool tooMany = false;
+  String? garbage; // when set, every logged-in answer is this text instead of JSON
+  String? failWith; // e.g. 'not_allowed': answer the next confirm/skip with 409
+  Duration? slowConfirm;
+
+  List<Map<String, dynamic>> markets = [market('dse', waiting: 2), market('us', mode: 'alert')];
+  List<Map<String, dynamic>> orders = [
+    order('dse-2026-12-29-DEMOA-BUY', symbol: 'DEMOA'),
+    order('dse-2026-12-29-DEMOB-BUY',
+        symbol: 'DEMOB', qty: 0, close: 538.0, low: true, available: 200.0, oneShare: 540.15),
+    order('dse-2026-12-29-DEMOC-SELL', symbol: 'DEMOC', side: 'SELL', qty: 15, close: 120.0, news: 'sell'),
+    order('dse-2026-12-29-DEMOD-BUY',
+        symbol: 'DEMOD', qty: 10, close: 75.0, news: 'block', newsReason: 'Example headline: trading halted'),
+    order('us-2026-12-29-DEMOL-BUY', market: 'us', symbol: 'DEMOL', qty: 4, close: 60.0, needsConfirm: false),
+  ];
+  List<Map<String, dynamic>> positions = [
+    {
+      'market': 'dse',
+      'currency': 'BDT',
+      'symbol': 'DEMOF',
+      'qty': 20,
+      'avg_price': 150.5,
+      'last_close': 152.0,
+      'bought_on': '2026-12-22',
+      'profit': 30.0,
+      'sell_signal': false,
+    }
+  ];
+
+  Iterable<Seen> calls(String method, String pathStart) =>
+      seen.where((s) => s.method == method && s.path.startsWith(pathStart));
+
+  http.Response _json(Object body, [int status = 200]) =>
+      http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
+
+  http.Response _error(int status, String code, String message) =>
+      _json({'error': {'code': code, 'message': message}}, status);
+
+  Future<http.Response> _handle(http.Request r) async {
+    seen.add(Seen(r.method, r.url.path, r.url.queryParameters, r.headers, r.body));
+    if (offline) {
+      if (throwSocket) throw const SocketException('Network is unreachable');
+      throw http.ClientException('Failed host lookup');
+    }
+    final path = r.url.path;
+    if (path == '/v1/login') {
+      if (tooMany) return _error(429, 'too_many_attempts', 'Too many failed logins. Try again later');
+      final body = jsonDecode(r.body) as Map<String, dynamic>;
+      if (body['username'] == goodUser && body['password'] == goodPassword) {
+        return _json({'token': goodToken, 'expires_at': '2026-12-28T23:00:00+06:00'});
+      }
+      return _error(401, 'unauthorized', 'Login required or token no longer valid');
+    }
+    if (!tokenValid || r.headers['authorization'] != 'Bearer $goodToken') {
+      return _error(401, 'unauthorized', 'Login required or token no longer valid');
+    }
+    if (garbage != null) return http.Response(garbage!, 200);
+    if (r.method == 'GET' && path == '/v1/home') return _json({'markets': markets});
+    if (r.method == 'GET' && path == '/v1/orders') {
+      final q = r.url.queryParameters;
+      return _json({
+        'orders': orders
+            .where((o) => (q['state'] == null || o['state'] == q['state']) && (q['market'] == null || o['market'] == q['market']))
+            .toList()
+      });
+    }
+    if (r.method == 'GET' && path == '/v1/positions') {
+      final m = r.url.queryParameters['market'];
+      return _json({'positions': positions.where((p) => m == null || p['market'] == m).toList()});
+    }
+    final one = RegExp(r'^/v1/orders/([^/]+)(?:/(confirm|skip))?$').firstMatch(path);
+    if (one != null) {
+      final found = orders.where((o) => o['id'] == one.group(1));
+      if (found.isEmpty) return _error(404, 'not_found', 'Order not found');
+      final o = found.first;
+      if (r.method == 'GET' && one.group(2) == null) return _json(o);
+      if (r.method == 'POST' && slowConfirm != null) await Future<void>.delayed(slowConfirm!);
+      if (failWith != null) {
+        final code = failWith!;
+        failWith = null;
+        return _error(409, code, 'The order or market state does not allow it');
+      }
+      final body = r.body.isEmpty ? <String, dynamic>{} : jsonDecode(r.body) as Map<String, dynamic>;
+      if (one.group(2) == 'confirm') {
+        if (body['state'] == 'filled') {
+          o['state'] = 'filled';
+          o['filled_qty'] = body['qty'];
+          o['filled_price'] = (body['price'] as num).toDouble();
+        } else {
+          o['state'] = 'placed';
+        }
+        return _json(o);
+      }
+      if (one.group(2) == 'skip') {
+        o['state'] = 'skipped';
+        return _json(o);
+      }
+    }
+    return _error(404, 'not_found', 'Not found');
+  }
+}
+
+/// An ApiClient wired to a FakeServer and an in-memory token store.
+({ApiClient api, FakeServer server, MemoryTokenStore tokens}) setup({String? token}) {
+  final server = FakeServer();
+  final tokens = MemoryTokenStore(token);
+  return (api: ApiClient(baseUrl: base, client: server.client, tokens: tokens), server: server, tokens: tokens);
+}

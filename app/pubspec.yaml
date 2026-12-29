@@ -1,0 +1,29 @@
+name: tradebot_app
+description: "TradeBot-23 app: the client's phone. Shows what the bot suggests and records the client's answers."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.4
+
+# Exact versions, no ^. Checked on pub.dev on 2026-12-29.
+dependencies:
+  flutter:
+    sdk: flutter
+  http: 1.7.0
+  flutter_secure_storage: 11.2.0
+  # The official Material library. package:flutter/material.dart is deprecated in this Flutter (the analyzer says so).
+  material_ui: 1.14.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # Anek Bangla, SIL Open Font License 1.1 (assets/fonts/OFL.txt). Bundled so the app and the tests need no internet.
+    - family: AnekBangla
+      fonts:
+        - asset: assets/fonts/AnekBangla.ttf
