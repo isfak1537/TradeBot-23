@@ -26,6 +26,12 @@ accepted only for `localhost`, `127.0.0.1` and `[::1]` while developing:
 
 Without a valid address the app shows a message and does nothing else.
 
+## Notifications
+
+Notifications come through Firebase. Put your own `google-services.json` (Firebase console, project settings, the
+Android app `com.tradebot23.tradebot_app`) in `android/app/`. It is not in git. Without it the app builds and works, with
+no notifications. The first Android build downloads Android SDK Platform 34, which `firebase_core` needs.
+
 ## Notes
 
 - The login token is the only secret on the phone. It is kept in the phone's secure storage and removed at logout.

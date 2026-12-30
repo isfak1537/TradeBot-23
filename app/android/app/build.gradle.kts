@@ -4,6 +4,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Each person puts their own google-services.json next to this file; it is not in git. Without it the app builds and
+// runs without notifications.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.tradebot23.tradebot_app"
     compileSdk = flutter.compileSdkVersion
