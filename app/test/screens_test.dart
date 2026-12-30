@@ -1498,11 +1498,20 @@ void main() {
       expect(key('halted-notice'), findsNothing);
     });
 
-    testWidgets('a halt by the loss limit is said as a halt, also when the market is stopped too', (t) async {
-      await start(t, tweak: (s) => s.markets = [market('dse', stopped: true, halted: true)]);
-      expect(key('halted-notice'), findsOneWidget);
+    testWidgets('a halt by the loss limit says that nothing new is bought, and points to the sell orders', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', halted: true)]);
       expect(find.text(Words.haltedNotice('DSE')), findsOneWidget);
+      expect(find.text(Words.haltedSellYours), findsOneWidget);
+      expect(find.text(Words.silentSellsNothing), findsNothing); // the bot does ask to sell after a halt
       expect(key('stopped-notice'), findsNothing);
+    });
+
+    testWidgets('halted and stopped says only the stop: Stop gives no sell order', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', stopped: true, halted: true)]);
+      expect(find.text(Words.stoppedNotice('DSE')), findsOneWidget);
+      expect(find.text(Words.silentSellsNothing), findsOneWidget);
+      expect(key('halted-notice'), findsNothing);
+      expect(find.text(Words.haltedSellYours), findsNothing);
     });
 
     testWidgets('Shares and Result say it too', (t) async {

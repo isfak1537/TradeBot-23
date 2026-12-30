@@ -288,11 +288,12 @@ class RunInfo extends StatelessWidget {
     final times = [for (final m in markets) DateTime.parse(m.lastRun.finishedAt)]..sort();
     final failed = markets.where((m) => !m.lastRun.ok).toList();
     String names(Iterable<MarketHome> list) => list.map((m) => Words.marketName(m.market)).join(', ');
-    final halted = markets.where((m) => m.halted);
-    final stopped = markets.where((m) => m.stopped && !m.halted);
+    // Stop wins: it gives no sell order. A halt without Stop still asks to sell the held shares.
+    final stopped = markets.where((m) => m.stopped);
+    final halted = markets.where((m) => m.halted && !m.stopped);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (halted.isNotEmpty) _SilentNotice(key: const Key('halted-notice'), title: Words.haltedNotice(names(halted))),
-      if (stopped.isNotEmpty) _SilentNotice(key: const Key('stopped-notice'), title: Words.stoppedNotice(names(stopped))),
+      if (halted.isNotEmpty) _SilentNotice(key: const Key('halted-notice'), title: Words.haltedNotice(names(halted)), body: Words.haltedSellYours),
+      if (stopped.isNotEmpty) _SilentNotice(key: const Key('stopped-notice'), title: Words.stoppedNotice(names(stopped)), body: Words.silentSellsNothing),
       if (times.isNotEmpty)
         Padding(
           key: const Key('last-run'),
@@ -315,11 +316,12 @@ class RunInfo extends StatelessWidget {
   }
 }
 
-/// The bot gives no buy or sell signal for these markets, and it has sold nothing.
+/// Why these markets get no new buy signal, and what that means for the shares held.
 class _SilentNotice extends StatelessWidget {
-  const _SilentNotice({super.key, required this.title});
+  const _SilentNotice({super.key, required this.title, required this.body});
 
   final String title;
+  final String body;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -329,7 +331,7 @@ class _SilentNotice extends StatelessWidget {
         decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: Palette.danger, width: 2)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: Palette.danger, fontSize: 18)),
-          const Text(Words.silentSellsNothing, style: TextStyle(fontSize: 15)),
+          Text(body, style: const TextStyle(fontSize: 15)),
         ]),
       );
 }
