@@ -574,6 +574,7 @@ something to confirm; `sma_20_50` gives too few signals in 5 days. The lead appr
 rehearsal proves the machinery, not that any strategy earns money. After it, set `paper_confirm` to false: the normal
 strategy runs again in a new paper book.
 
+- [ ] The lead has compared `config/holidays.json` with the DSE site, and checks again when a moon date is announced
 - [ ] Every run started by itself
 - [ ] Each day: prices match the DSE site for 5 shares
 - [ ] One order went from signal to news to app to confirm to holdings

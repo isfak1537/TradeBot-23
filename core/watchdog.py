@@ -1,7 +1,7 @@
 """Tells the client when a trading day passed without a good daily run."""
 from datetime import timedelta
 
-from core import notify, signals
+from core import holidays, notify, signals
 
 TITLE = "আজকের হিসাব হয়নি"
 BODY = "আজ bot-এর দৈনিক হিসাব শেষ হয়নি। দলনেতাকে জানান।"  # not the text of a failed run: this one is written once a day
@@ -12,6 +12,8 @@ def check(cfg, records, now):
     local = notify.local_time(cfg, now)
     mode = cfg.get("mode", "off")
     if mode == "off" or signals.WEEKDAYS[local.weekday()] not in cfg.get("trading_days", signals.WEEKDAYS):
+        return False
+    if local.date().isoformat() in holidays.closed(cfg):
         return False
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=1)
