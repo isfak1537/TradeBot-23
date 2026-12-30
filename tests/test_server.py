@@ -691,6 +691,60 @@ class TestErrorsAndRoutes(AppCase):
                 self.assertIn(self.client.request(method, path, headers=h).status_code, (404, 405))
 
 
+class TestLogoutRemovesThePhone(AppCase):
+    """POST /v1/logout with an installation_id: that phone gets no more notifications."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = FakeStore(self.clock)
+        self.client = TestClient(create_app(self.settings, self.store, now=self.clock))
+        self.store.register_device("phone-a", "android")
+        self.store.register_device("phone-b", "android")
+
+    def phones(self):
+        return sorted(i for i, _ in self.store._devices)
+
+    def logout(self, body=None, token=None):
+        token = token or self.token()
+        r = self.client.post("/v1/logout", headers={"Authorization": f"Bearer {token}"}, **({"json": body} if body is not None else {}))
+        return r, token
+
+    def test_the_named_phone_is_removed_and_the_other_stays(self):
+        r, token = self.logout({"installation_id": "phone-a"})
+        self.assertEqual((r.status_code, r.json()), (200, {"logged_out": True}))
+        self.assertEqual(self.phones(), ["phone-b"])
+        self.assertEqual(self.client.get("/v1/home", headers={"Authorization": f"Bearer {token}"}).status_code, 401)
+
+    def test_without_a_body_or_an_id_no_phone_is_removed(self):
+        for body in (None, {}, {"installation_id": None}):
+            with self.subTest(body=body):
+                self.assertEqual(self.logout(body)[0].status_code, 200)
+                self.assertEqual(self.phones(), ["phone-a", "phone-b"])
+
+    def test_an_unknown_id_answers_the_same_and_still_cancels_the_token(self):
+        r, token = self.logout({"installation_id": "nobody"})
+        self.assertEqual((r.status_code, r.json()), (200, {"logged_out": True}))
+        self.assertEqual(self.phones(), ["phone-a", "phone-b"])
+        self.assertEqual(self.client.get("/v1/home", headers={"Authorization": f"Bearer {token}"}).status_code, 401)
+
+    def test_registering_again_brings_the_phone_back(self):
+        self.logout({"installation_id": "phone-a"})
+        self.store.register_device("phone-a", "android")
+        self.assertEqual(self.phones(), ["phone-a", "phone-b"])
+
+    def test_without_a_token_no_phone_is_removed(self):
+        r = self.client.post("/v1/logout", json={"installation_id": "phone-a"})
+        self.assert_error(r, 401, "unauthorized")
+        self.assertEqual(self.phones(), ["phone-a", "phone-b"])
+
+    def test_the_id_is_never_logged(self):
+        with self.assertLogs(level="DEBUG") as logs:
+            logging.getLogger("tradebot.server").debug("start")
+            self.logout({"installation_id": "secret-phone-id"})
+            self.logout({"installation_id": "secret-phone-id" + "x" * 300})
+        self.assertNotIn("secret-phone-id", "\n".join(l for l in logs.output if "HTTP Request" not in l))
+
+
 class TestLogout(AppCase):
     def bearer(self, token):
         return {"Authorization": f"Bearer {token}"}

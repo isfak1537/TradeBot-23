@@ -319,3 +319,9 @@ class RealStore(Store):
             raise Invalid("installation_id")
         with self._records() as rec:
             return bool(rec.register_device(installation_id, platform))
+
+    def remove_device(self, installation_id):
+        if not self._text_ok(installation_id, 256):
+            return  # matches no phone
+        with self._records() as rec:
+            rec.remove_phone(installation_id)

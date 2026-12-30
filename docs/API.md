@@ -66,7 +66,19 @@ No login. Returns no private data.
 
 ### POST /v1/logout
 
-Needs the token. No body. It cancels only the token that sent the request: a login on another phone keeps working. After this, the same token gets 401 on every path. A new login gives a new token.
+Needs the token. It cancels only the token that sent the request: a login on another phone keeps working. After this, the same token gets 401 on every path. A new login gives a new token.
+
+The body is optional. Without it, only the token is cancelled.
+
+```json
+{"installation_id": "example-id"}
+```
+
+With an `installation_id` (1 to 256 characters), that phone also gets no more notifications. The server removes the phone and cancels the token in one step: both happen, or neither. Other phones keep their notifications. An unknown id changes nothing and gets the same answer. The id is never logged. `POST /v1/devices` turns notifications on again.
+
+Only Logout stops notifications. A login that runs out after its 8 hours does not.
+
+A phone without internet cannot tell the server. The app then says so, keeps the old token in secure storage only for this, and sends the logout again when it is next opened or comes back to the front. It removes that token when the server has answered, or when the token has expired. If the client logs in again first, the old token is cancelled without the `installation_id`.
 
 ```json
 {"logged_out": true}

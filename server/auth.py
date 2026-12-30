@@ -87,7 +87,9 @@ class RevokedTokens:
         with self._lock:
             return len(self._until)
 
-    def revoke(self, jti: str, expires: datetime, now: datetime) -> None:
+    def revoke(self, jti: str, expires: datetime, now: datetime, phone: Optional[str] = None, remove_phone=None) -> None:
+        if phone is not None and remove_phone is not None:
+            remove_phone(phone)  # first: if it fails, the token stays good and the logout can be tried again
         with self._lock:
             for k in [k for k, t in self._until.items() if t <= now]:
                 del self._until[k]
@@ -188,10 +190,14 @@ class DbRevokedTokens:
         except SystemExit:  # Records exits when it cannot connect; here that must be an error of this request only
             raise RuntimeError("the database is not reachable") from None
 
-    def revoke(self, jti: str, expires: datetime, now: datetime) -> None:
+    def revoke(self, jti: str, expires: datetime, now: datetime, phone: Optional[str] = None, remove_phone=None) -> None:
+        """The phone is removed here, not by `remove_phone`: both changes are saved in one transaction, or neither."""
         rec = self._connect()
         try:
-            rec.revoke_token(jti, expires)
+            with rec.transaction():
+                if phone is not None and "\x00" not in phone:  # PostgreSQL cannot hold that; it matches no phone
+                    rec.remove_phone(phone)
+                rec.revoke_token(jti, expires)
         finally:
             rec.close()
 
