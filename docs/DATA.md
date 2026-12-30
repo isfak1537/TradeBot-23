@@ -15,6 +15,8 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `reports` | Backtest reports | bot | bot, server |
 | `state` | The paper book (`dse`), the real book (`dse:real`) and the paper book without news (`dse:nonews`) | bot | bot, server |
 | `paper_days` | One row per counted day on fake money | bot | bot, server |
+| `events` | Bonus shares of `dse` and `cse`, entered by the lead. Never deleted, only cancelled | bot (`run.py`) | bot, server |
+| `event_arrivals` | "The bonus shares have arrived", per event and book, never changed | server, `run.py` | bot, server |
 | `orders` | Fills in the books and the fills the client reported, with `ret`, the return of a sale after fees | bot | bot, server |
 | `broker_orders` | Orders the bot sends to a broker itself, one per signal | bot (`core/executor.py`) | bot, server (read only, for the holdings) |
 | `broker_blocks` | Why nothing is sent for a market: `unknown` and `mismatch` with the shares, `unreadable` with what failed | bot (`core/executor.py`) | bot only |
@@ -125,6 +127,21 @@ alone make it lose over time.
   An empty list counts as a list.
 - A missing or broken file, or a wrong date, stops `daily`, `remind` and `watchdog` of these two markets with a
   message. The daily run saves no book and no signal; it records the failed run as any other.
+
+## Bonus shares (`dse`, `cse`)
+
+Task L11, decision [0015](adr/0015-bonus-shares-are-stored-events.md). Events are stored and checked. The books,
+signals and backtests do not use them yet.
+
+- An event says: market, share, ratio, the first trading day at the new price, the credit date (may be empty) and the
+  link to the DSE news. It is entered after the BSEC consent. Rights issues, splits and cash dividends are refused.
+- `config/events.json` lists the events of the shares we watch, with the percent as the DSE news writes it. No run reads
+  it: it is the list to load into the database, the same on every machine.
+- Fractions of a bonus share are left out of the book. The company sells them and pays cash, which the book does not count.
+- Earlier prices are adjusted in memory only, for signals and backtests. The files in the price cache never change, and
+  orders, fills and price limits use the real prices.
+- In `event_arrivals`, `qty` is the total that has arrived for that event in that book. The same report twice changes
+  nothing.
 
 ## Crypto (`binance`)
 
