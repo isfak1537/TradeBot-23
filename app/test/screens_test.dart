@@ -1479,6 +1479,49 @@ void main() {
     });
   });
 
+  group('a stopped or halted market is said on the screens, not only on the Stop screen', () {
+    testWidgets('Main names the stopped markets and says that nothing is sold', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', stopped: true), market('us', mode: 'alert', stopped: true)]);
+      expect(key('stopped-notice'), findsOneWidget);
+      expect(find.text(Words.stoppedNotice('DSE, US শেয়ার')), findsOneWidget);
+      expect(find.text(Words.silentSellsNothing), findsOneWidget);
+    });
+
+    testWidgets('only the stopped market is named', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse'), market('us', mode: 'alert', stopped: true)]);
+      expect(find.text(Words.stoppedNotice('US শেয়ার')), findsOneWidget);
+    });
+
+    testWidgets('nothing is said while every market runs', (t) async {
+      await start(t);
+      expect(key('stopped-notice'), findsNothing);
+      expect(key('halted-notice'), findsNothing);
+    });
+
+    testWidgets('a halt by the loss limit is said as a halt, also when the market is stopped too', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', stopped: true, halted: true)]);
+      expect(key('halted-notice'), findsOneWidget);
+      expect(find.text(Words.haltedNotice('DSE')), findsOneWidget);
+      expect(key('stopped-notice'), findsNothing);
+    });
+
+    testWidgets('Shares and Result say it too', (t) async {
+      await start(t, tweak: (s) => s.markets = [market('dse', stopped: true)]);
+      await tap(t, key('tab-shares'));
+      expect(key('stopped-notice'), findsOneWidget);
+      await tap(t, key('tab-result'));
+      expect(key('stopped-notice'), findsOneWidget);
+    });
+
+    testWidgets('after Stop and back, Main shows it', (t) async {
+      await start(t);
+      await tap(t, key('stop-button'));
+      await tap(t, key('stop-confirm'));
+      await tap(t, find.text(Words.back));
+      expect(key('stopped-notice'), findsOneWidget);
+    });
+  });
+
   group('source rules', () {
     test('no price, amount or advice text is written in the app', () {
       final money = RegExp(r'৳\s*[0-9]|USD\s*[0-9]');

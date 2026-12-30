@@ -154,6 +154,9 @@ class Words {
   static String lossLimitRestarts(String pct) => 'চালু করলে $pct% ক্ষতির সীমা আজকের মূল্য থেকে নতুন করে গোনা হবে।';
   static const allRunning = 'সব চালু আছে';
   static const stoppedIn = 'থেমে আছে';
+  static String stoppedNotice(String markets) => 'থামানো আছে: $markets';
+  static String haltedNotice(String markets) => 'ক্ষতির সীমায় থেমে আছে: $markets';
+  static const silentSellsNothing = 'Bot কেনা বা বেচার কথা বলবে না। হাতের শেয়ার বিক্রি হয়নি।';
 
   // Shares
   static const sharesTitle = 'হাতের শেয়ার';

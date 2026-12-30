@@ -275,6 +275,7 @@ class NewsTile extends StatelessWidget {
 }
 
 /// When the bot last ran, and a warning for a run that failed, so old data never looks new (docs/API.md).
+/// A stopped or halted market is said here too: a silent bot must never look like a quiet one.
 /// The oldest run is shown, so a stale market never hides behind a fresh one.
 class RunInfo extends StatelessWidget {
   const RunInfo({super.key, required this.markets});
@@ -286,7 +287,12 @@ class RunInfo extends StatelessWidget {
     // The oldest run is shown, so a stale market never hides behind a fresh one.
     final times = [for (final m in markets) DateTime.parse(m.lastRun.finishedAt)]..sort();
     final failed = markets.where((m) => !m.lastRun.ok).toList();
+    String names(Iterable<MarketHome> list) => list.map((m) => Words.marketName(m.market)).join(', ');
+    final halted = markets.where((m) => m.halted);
+    final stopped = markets.where((m) => m.stopped && !m.halted);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (halted.isNotEmpty) _SilentNotice(key: const Key('halted-notice'), title: Words.haltedNotice(names(halted))),
+      if (stopped.isNotEmpty) _SilentNotice(key: const Key('stopped-notice'), title: Words.stoppedNotice(names(stopped))),
       if (times.isNotEmpty)
         Padding(
           key: const Key('last-run'),
@@ -307,4 +313,23 @@ class RunInfo extends StatelessWidget {
         ),
     ]);
   }
+}
+
+/// The bot gives no buy or sell signal for these markets, and it has sold nothing.
+class _SilentNotice extends StatelessWidget {
+  const _SilentNotice({super.key, required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: Palette.danger, width: 2)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: Palette.danger, fontSize: 18)),
+          const Text(Words.silentSellsNothing, style: TextStyle(fontSize: 15)),
+        ]),
+      );
 }
