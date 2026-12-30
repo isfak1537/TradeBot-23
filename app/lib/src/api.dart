@@ -177,20 +177,26 @@ class ApiClient {
   /// True when the last [logout] got no answer at all: no internet, or too slow.
   bool lastLogoutOffline = false;
 
+  /// True when the last [logout] was refused (401, an expired token): the server removed no phone.
+  bool lastLogoutPhoneStays = false;
+
   /// Logs out: tells the server to cancel this token and, with the installation id, to stop notifications to this
   /// phone (`POST /v1/logout`), then removes the token from the phone. The token is removed whatever the answer, so
   /// the client can always leave. Returns true when the server was told (or had already refused the token), false when
   /// it could not be told; then the logout is kept for [retryLogout]. `logoutTimeout` is the most it waits in all.
   Future<bool> logout() async {
     lastLogoutOffline = false;
+    lastLogoutPhoneStays = false;
     final token = await tokens.read();
     if (token == null) return true; // nothing to cancel
     var told = false;
     try {
       final id = await tokens.installationId();
-      final answer = await _sendLogout(token, id);
-      lastLogoutOffline = answer == null;
-      told = answer ?? false;
+      final status = await _sendLogout(token, id);
+      lastLogoutOffline = status == null;
+      // A refused token needs no second try. But only 200 means that the server removed this phone.
+      told = status == 200 || status == 401;
+      lastLogoutPhoneStays = status == 401 && id != null;
       // Without an id this phone gets no notifications, so there is no reason to keep the token.
       if (!told && id != null) await tokens.setPendingLogout(PendingLogout(token, id, await tokens.loginExpiry()));
     } finally {
@@ -201,19 +207,24 @@ class ApiClient {
 
   /// Sends a logout that the server has not heard of yet. The kept token is used for nothing else, and is deleted once
   /// the server has answered or the token has expired. After a new login the id is left out: this phone stays on.
-  Future<void> retryLogout(DateTime now) async {
+  /// Returns true when the client has to be told that notifications may still come: nobody is logged in, and the
+  /// phone could not be removed because the token is expired or refused.
+  Future<bool> retryLogout(DateTime now) async {
     final pending = await tokens.pendingLogout();
-    if (pending == null) return;
+    if (pending == null) return false;
+    final loggedOut = await tokens.read() == null;
+    var phoneStays = loggedOut;
     if (!pending.expired(now)) {
-      final id = await tokens.read() == null ? pending.installationId : null;
-      if (await _sendLogout(pending.token, id) != true) return;
+      final status = await _sendLogout(pending.token, loggedOut ? pending.installationId : null);
+      if (status != 200 && status != 401) return false;
+      phoneStays = loggedOut && status == 401;
     }
     await tokens.setPendingLogout(null);
+    return phoneStays;
   }
 
-  /// True: the server knows (200, or 401 because it already refuses the token). False: it answered something else.
-  /// Null: no answer.
-  Future<bool?> _sendLogout(String token, String? installationId) async {
+  /// The HTTP status of the answer, or null when there is none.
+  Future<int?> _sendLogout(String token, String? installationId) async {
     try {
       final request = http.Request('POST', _uri(['v1', 'logout']))
         ..headers.addAll({'Accept': 'application/json', 'Authorization': 'Bearer $token'});
@@ -223,7 +234,7 @@ class ApiClient {
       }
       // One time limit for the whole call, the answer and its body together.
       final response = await Future<http.Response>(() async => http.Response.fromStream(await _http.send(request))).timeout(logoutTimeout);
-      return response.statusCode == 200 || response.statusCode == 401;
+      return response.statusCode;
     } catch (_) {
       return null;
     }

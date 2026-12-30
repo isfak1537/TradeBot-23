@@ -153,6 +153,8 @@ void main() {
   group('logout takes this phone off the server', () {
     const offlineText = 'Internet নেই, তাই এই phone-এ notification আরও কিছুক্ষণ আসতে পারে। Internet চালু করে app একবার খুলুন।';
 
+    const stillOnText = 'এই phone-এ notification এখনো আসতে পারে। আবার login করে একবার Logout চাপুন।';
+
     Future<S> loggedIn(WidgetTester t) async {
       final f = setup(token: goodToken);
       final s = S(f.server, f.tokens, f.api);
@@ -231,6 +233,16 @@ void main() {
       await t.pumpAndSettle();
       expect(logouts(s), isEmpty);
       expect(await s.tokens.pendingLogout(), isNull);
+      expect(find.text(stillOnText), findsOneWidget);
+    });
+
+    testWidgets('logout with an expired token says that notifications may still come', (t) async {
+      final s = await loggedIn(t);
+      s.server.tokenValid = false; // the server answers 401 and removes no phone
+      await tap(t, key('logout'));
+      expect(find.text(stillOnText), findsOneWidget);
+      expect(await s.tokens.read(), isNull);
+      expect(await s.tokens.pendingLogout(), isNull);
     });
 
     testWidgets('a token the server already refuses is deleted', (t) async {
@@ -238,6 +250,7 @@ void main() {
       s.server.tokenValid = false;
       await open(t, s, FakePush());
       expect(await s.tokens.pendingLogout(), isNull);
+      expect(find.text(stillOnText), findsOneWidget);
     });
 
     testWidgets('after a new login the old token is cancelled without the id, so this phone stays on', (t) async {
@@ -253,6 +266,7 @@ void main() {
       s.server.seen.clear();
       await open(t, s, FakePush());
       expect(logouts(s).single.json, isEmpty);
+      expect(find.text(stillOnText), findsNothing); // logged in: the next logout removes this phone
       expect(devices(s.server), [{'installation_id': 'installation-1', 'platform': 'android'}]);
     });
   });

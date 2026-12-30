@@ -102,7 +102,9 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
 
   void _retryLogout() {
     final now = widget.now ?? DateTime.now;
-    _retrying ??= widget.api.retryLogout(now()).catchError((Object _) {}).whenComplete(() => _retrying = null);
+    _retrying ??= widget.api.retryLogout(now()).then((phoneStays) {
+      if (phoneStays && mounted) setState(() => _stillOn = true);
+    }).catchError((Object _) {}).whenComplete(() => _retrying = null);
   }
 
   Future<void> _enablePush() async {
@@ -190,6 +192,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   bool _loggingOut = false;
   bool _notTold = false;
   bool _offline = false;
+  bool _stillOn = false; // the server could not remove this phone
 
   Future<void> _logout() async {
     if (_loggingOut) return; // a double tap sends one request
@@ -208,6 +211,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
         _notTold = !told;
         // Without an id nothing is waiting, and no notification can come to this phone.
         _offline = waiting;
+        _stillOn = widget.api.lastLogoutPhoneStays;
         _stage = _Stage.loggedOut;
       });
     }
@@ -225,13 +229,16 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
           _Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
           _Stage.loggedOut => LoginScreen(
               key: ValueKey('login-$_expired-$_notTold-$_offline'),
-              notice: _expired
-                  ? Words.sessionExpired
-                  : (_offline ? Words.loggedOutOffline : (_notTold ? Words.loggedOutNotTold : null)),
+              notice: _stillOn
+                  ? Words.loggedOutStillOn
+                  : _expired
+                      ? Words.sessionExpired
+                      : (_offline ? Words.loggedOutOffline : (_notTold ? Words.loggedOutNotTold : null)),
               onLoggedIn: () => setState(() {
                 _expired = false;
                 _notTold = false;
                 _offline = false;
+                _stillOn = false;
                 _stage = _Stage.loggedIn;
                 _afterLogin();
               }),

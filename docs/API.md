@@ -78,7 +78,9 @@ With an `installation_id` (1 to 256 characters), that phone also gets no more no
 
 Only Logout stops notifications. A login that runs out after its 8 hours does not.
 
-A phone without internet cannot tell the server. The app then says so, keeps the old token in secure storage only for this, and sends the logout again when it is next opened or comes back to the front. It removes that token when the server has answered, or when the token has expired. If the client logs in again first, the old token is cancelled without the `installation_id`.
+A phone without internet cannot tell the server. The app then says so, keeps the old token in secure storage only for this, and sends the logout again when it is next opened or comes back to the front. It removes that token when the server has answered, or when the token has expired.
+
+Only a 200 means that the phone was removed. If the logout gets 401 (an expired token), or a kept logout expires before it could be sent, the phone may still get notifications. The app then tells the client to log in again and press Logout once more. The server never accepts an expired token. If the client logs in again first, the old token is cancelled without the `installation_id`.
 
 ```json
 {"logged_out": true}
