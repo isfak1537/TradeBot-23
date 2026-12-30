@@ -1,0 +1,10 @@
+# Copy to /etc/systemd/system/ with tradebot-push.service, then: systemctl enable --now tradebot-push.timer
+[Unit]
+Description=TradeBot-23 send notifications every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
