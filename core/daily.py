@@ -98,6 +98,16 @@ def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet
     return fills, events, unsent, hit
 
 
+def record_taken(records, market, book, changed):
+    """The fills that book.take applied (the client's answers or the broker's), also in the list of trades."""
+    for key in changed:
+        t, row = book.taken.get(key), records.signal(key)
+        if t is None:  # taken back
+            records.void_fill(key)
+            continue
+        records.put_fill(key, market, row["mode"], dict(t, symbol=t["sym"], reason=row["reason"]))
+
+
 def unsent_lines(unsent, book, frames, last):
     again = {o["sym"] for o in book.pending if o["side"] == "SELL"}
     lines = []
@@ -431,12 +441,7 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
                            without=without.get(d))
     if s.switched:
         records.expire_signals(cfg["name"], "paper")
-    for key in s.changed:  # what the client reported, also in the list of trades
-        t, row = book.taken.get(key), records.signal(key)
-        if t is None:  # taken back
-            records.void_fill(key)
-            continue
-        records.put_fill(key, cfg["name"], row["mode"], dict(t, symbol=t["sym"], reason=row["reason"]))
+    record_taken(records, cfg["name"], book, s.changed)
     for row, _ in s.refused:
         box.fill_refused(row["symbol"]) if book.broker else box.answer_refused(row["symbol"], row["id"])
     ignore = set(book.kept.get("ignore", []))

@@ -671,7 +671,7 @@ class TestTwoAtOnce(Base):
 
 class TestRights(Base):
     def test_only_the_bot_uses_the_new_tables_and_nobody_deletes(self):
-        for user, statement in [("tradebot_server", "SELECT * FROM tradebot.broker_orders"),
+        for user, statement in [("tradebot_server", "UPDATE tradebot.broker_orders SET filled_qty = 0"),
                                 ("tradebot_server", "SELECT * FROM tradebot.broker_blocks"),
                                 ("tradebot_bot", "DELETE FROM tradebot.broker_orders"),
                                 ("tradebot_bot", "DELETE FROM tradebot.broker_blocks")]:

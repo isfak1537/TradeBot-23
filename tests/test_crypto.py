@@ -521,7 +521,7 @@ class TestOrdersColumn(tc.Base):
         with testdb.connect(testdb.URL) as c:
             c.execute("INSERT INTO tradebot.orders (key, market, date, symbol, side, qty, price, mode, reason) VALUES "
                       "('k', 'dse', '2026-12-15', 'AAA', 'BUY', 10, 50, 'paper', 'r')")
-        self.assertEqual(records.migrate(owner), [4, 5])
+        self.assertEqual(records.migrate(owner), [4, 5, 6])
         rec = records.Records(testdb.as_user("tradebot_bot"))
         self.addCleanup(rec.close)
         self.assertEqual(rec.orders("dse"), [("2026-12-15", "AAA", "BUY", 10, 50.0, "paper", "r")])

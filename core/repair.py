@@ -4,7 +4,7 @@ import copy
 from datetime import datetime, timedelta, timezone
 
 from core import broker as br
-from core import executor, notify
+from core import daily, executor, notify
 from core.book import Book
 
 LOOKBACK = 30  # days of prices that are loaded to find the newest close
@@ -61,7 +61,19 @@ def _repair(cfg, plugin, records, broker, ask, now):
     book = Book(cfg, plugin, state, broker=True)
     skip = set(book.kept.get("ignore", [])) | set(book.kept.get("counted", []))
     rows = [r for r in records.broker_rows(market, ["paper"]) if r["id"] not in skip]
-    book.take(rows)
+    # A fill that a daily run has already refused is taken again, so that it is named here with its reason too.
+    told = {key: no["try"] for key, no in book.refused.items()}
+    for no in book.refused.values():
+        no["try"] = None
+    changed, refused, _ = book.take(rows)
+    unsaid = [row for row, _ in refused if book.refused[row["id"]]["try"] != told.get(row["id"])]  # no message yet
+
+    def show_refused():
+        if refused:
+            say("The book cannot take these fills; they are not in the book and not in the list of trades:")
+            for row, why in refused:
+                say(f"  {row['side']} {row['symbol']}: {why}")
+
     try:
         theirs = p.ask(broker.positions)
     except br.BrokerError as e:
@@ -70,6 +82,7 @@ def _repair(cfg, plugin, records, broker, ask, now):
     different = [s for s in sorted(set(ours) | set(theirs)) if abs(ours.get(s, 0) - theirs.get(s, 0)) > executor.SAME]
     if not different:
         records.put_block(market, "mismatch", [])
+        show_refused()
         say(f"[{name}] The broker and the book hold the same shares. Nothing was changed.")
         return False
     newest, closes = _newest_closes(cfg, plugin, different, now)
@@ -130,6 +143,7 @@ def _repair(cfg, plugin, records, broker, ask, now):
 
     show("Before:", book.positions, book.cash)
     show("After:", positions, cash)
+    show_refused()
     if ask("Type yes to save this: ").strip() != "yes":
         say(f"[{name}] Nothing was changed.")
         return False
@@ -145,12 +159,17 @@ def _repair(cfg, plugin, records, broker, ask, now):
                  last_close={**book.last_close, **{s: closes[s] for s in different}})
     saved = dict(Book(cfg, plugin, saved, broker=True).state(), seen_resume=state.get("seen_resume"))
     stamp = now.strftime("%Y%m%d%H%M%S%f")
+    box = notify.Outbox(records, cfg, paper=True)
     with records.transaction():
         records.lock_book(market)
         records.put_state(market, saved)
+        daily.record_taken(records, market, book, changed)  # no later run takes these fills: they are counted now
         records.expire_signals(market, "paper")  # their quantities are of the old book; the next daily run gives new ones
         for t in trades:
             records.put_fill(f"repair:{stamp}:{t['symbol']}", market, "paper", t)
+        for row in unsaid:  # no later run sees these fills again
+            box.fill_refused(row["symbol"])
         records.put_block(market, "mismatch", [])
+    box.flush()
     say(f"[{name}] Saved.")
     return True
