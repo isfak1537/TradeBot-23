@@ -8,8 +8,7 @@ box.next_message(since, max_tries, skip) -> a context manager giving one unsent 
 box.sent(id, at), box.tried(id), box.devices() -> list of installation ids, box.remove_device(id)
 sender.send(installation_id, title, body, data) -> raises Gone when the phone is no longer registered
 
-Not wired yet: the database box needs functions in core/records.py (waiting for the lead) and the real sender needs
-Firebase.
+server/send_push.py runs this with the real database and Firebase.
 """
 import logging
 from datetime import datetime, timedelta
