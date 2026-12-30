@@ -99,6 +99,22 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 - `equity` holds one row per market, book and date. When a switch is followed by a run on a price date the old book had
   already recorded, the new book's row replaces that one day.
 
+## Practice strategy (rehearsal)
+
+Only for the rehearsal (task J1). `strategies/rehearsal.py` is not meant to earn money: it trades often, and the fees
+alone make it lose over time.
+
+- A market may name it as `rehearsal_strategy` in `config/markets.json`; `dse` and `cse` do. It runs only when the
+  market's `mode` is `paper` and `paper_confirm` is true. Otherwise `strategy` runs, also when `alert` or `live` is
+  requested and refused.
+- Buy: the close is more than 1% above the day before, and that day closed lower than the one before it. Sell: none of
+  the last 3 trading days gave that buy signal.
+- Its reports start with `PRACTICE STRATEGY`. Its days never count as paper days, its backtest never passes, and the
+  gate refuses it for `alert` and `live`, also when it is named as `strategy`.
+- While it runs, `backtest` and `checks` use it too, so the Safety screen shows the backtest as not passed. The
+  results screen still shows the backtest of `strategy`.
+- Switching `paper_confirm` off starts a new paper book (see above): the practice holdings are not carried over.
+
 ## Crypto (`binance`)
 
 - Prices are daily candles from Binance's public market data host, `https://data-api.binance.vision`. It needs no account
