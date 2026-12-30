@@ -101,9 +101,21 @@ Then `ssh tradebot@SERVER` and, as `tradebot`:
 1. `git clone https://github.com/isfak1537/TradeBot-23.git` and `cd TradeBot-23`.
 2. Write `~/.pgpass` and set up the database: [DATABASE_SETUP.md, Server (Linux)](DATABASE_SETUP.md#server-linux),
    steps 3 and 4.
-3. `cp config/approvals.example.json config/approvals.json` and fill it in by hand.
-4. Write `~/tradebot.env` with an editor, then `chmod 600 ~/tradebot.env`. The names are in the comments at the top of
-   [deploy/crontab](../deploy/crontab). Only you type the keys; they go into this file and nowhere else.
+3. `cp config/approvals.example.json config/approvals.json`. The bot needs the file, but for paper mode **change
+   nothing** in it. Its values (the client's approval, the number of paper days, the legal opinion) are checked only
+   before `alert` or `live`, and only the client edits it.
+4. Write `~/tradebot.env` with `nano ~/tradebot.env`, put in these lines, then `chmod 600 ~/tradebot.env`:
+
+        export DATABASE_URL="postgresql://tradebot_bot@localhost:5432/tradebot"
+        export BACKUP_DATABASE_URL="postgresql://tradebot_owner@localhost:5432/tradebot"
+        export BACKUP_CHECK_DATABASE_URL="postgresql://tradebot_owner@localhost:5432/tradebot_restore_check"
+        export ANTHROPIC_API_KEY=''
+        export ALPACA_PAPER_KEY_ID=''
+        export ALPACA_PAPER_SECRET=''
+
+   The first three are complete as written: the passwords are in `~/.pgpass`. Type the keys you have between the
+   quotes. Without the Claude key no news is checked. The two Alpaca keys are for the `us` market only. Only you type
+   keys; they go into this file and nowhere else.
 5. Try it, then install the schedule:
 
         mkdir logs
