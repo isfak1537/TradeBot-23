@@ -18,6 +18,7 @@ class FakePush implements Push {
   bool offline = false; // unregister fails
   final idsCtl = StreamController<String>.broadcast();
   final tapsCtl = StreamController<PushTap>.broadcast();
+  final arrivedCtl = StreamController<String>.broadcast();
 
   @override
   Future<bool> askPermission() async {
@@ -35,6 +36,8 @@ class FakePush implements Push {
   Stream<String> get ids => idsCtl.stream;
   @override
   Stream<PushTap> get taps => tapsCtl.stream;
+  @override
+  Stream<String> get arrived => arrivedCtl.stream;
   @override
   Future<PushTap?> initialTap() async => initial;
   @override
@@ -126,6 +129,25 @@ void main() {
     await tap(t, key('login-button'));
     await tap(t, key('logout'));
     expect(p.unregistered, 1);
+  });
+
+  testWidgets('a notification while the app is open shows its title and asks the server again', (t) async {
+    final p = FakePush();
+    final s = await start(t, push: p);
+    final before = s.server.calls('GET', '/v1/home').length;
+    p.arrivedCtl.add('DSE: new order');
+    await t.pumpAndSettle();
+    expect(find.text('DSE: new order'), findsOneWidget);
+    expect(s.server.calls('GET', '/v1/home').length, greaterThan(before));
+  });
+
+  testWidgets('a notification at the login screen does nothing', (t) async {
+    final p = FakePush();
+    final s = await start(t, token: null, push: p);
+    p.arrivedCtl.add('DSE: new order');
+    await t.pumpAndSettle();
+    expect(find.text('DSE: new order'), findsNothing);
+    expect(s.server.calls('GET', '/v1/home'), isEmpty);
   });
 
   group('logout while Firebase cannot be reached', () {

@@ -27,6 +27,9 @@ abstract class Push {
   /// A tap on a notification while the app is running.
   Stream<PushTap> get taps;
 
+  /// The title of a notification that arrives while the app is open. Android shows nothing for it by itself.
+  Stream<String> get arrived;
+
   /// The tap that started a closed app, or null.
   Future<PushTap?> initialTap();
 
@@ -45,6 +48,8 @@ class NoPush implements Push {
   Stream<String> get ids => const Stream.empty();
   @override
   Stream<PushTap> get taps => const Stream.empty();
+  @override
+  Stream<String> get arrived => const Stream.empty();
   @override
   Future<PushTap?> initialTap() async => null;
   @override

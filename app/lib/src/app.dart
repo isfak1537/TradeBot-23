@@ -29,6 +29,7 @@ enum _Stage { starting, loggedOut, loggedIn }
 
 class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
   _Stage _stage = _Stage.starting;
   bool _expired = false;
   late final Session _session = Session(api: widget.api, now: widget.now ?? DateTime.now, onExpired: _expire, linkOpener: widget.linkOpener);
@@ -42,6 +43,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
       _pending = tap;
       _openPending();
     });
+    _arrived = widget.push.arrived.listen(_showArrived);
     _start();
   }
 
@@ -50,6 +52,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _ids.cancel();
     _taps.cancel();
+    _arrived.cancel();
     super.dispose();
   }
 
@@ -84,6 +87,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
 
   late final StreamSubscription<String> _ids;
   late final StreamSubscription<PushTap> _taps;
+  late final StreamSubscription<String> _arrived;
   PushTap? _pending; // a tap that waits for the login
 
   /// Once logged in: ask for notifications, and open what a tap asked for.
@@ -130,6 +134,13 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     } catch (_) {
       // The next start sends it again.
     }
+  }
+
+  /// A notification while the app is open: show its title and ask the server again, as on coming back.
+  void _showArrived(String title) {
+    if (_stage != _Stage.loggedIn) return;
+    _messenger.currentState?.showSnackBar(SnackBar(content: Text(title)));
+    _session.resumes.value++;
   }
 
   Future<void> _openPending() async {
@@ -190,6 +201,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) => MaterialApp(
         title: 'TradeBot-23',
         navigatorKey: _navigator,
+        scaffoldMessengerKey: _messenger,
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         builder: (context, child) => SessionScope(session: _session, child: child!),

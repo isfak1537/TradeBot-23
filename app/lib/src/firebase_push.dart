@@ -34,6 +34,10 @@ class FirebasePush implements Push {
   Stream<PushTap> get taps => FirebaseMessaging.onMessageOpenedApp.map((m) => PushTap.fromData(m.data));
 
   @override
+  Stream<String> get arrived =>
+      FirebaseMessaging.onMessage.map((m) => m.notification?.title ?? '').where((title) => title.isNotEmpty);
+
+  @override
   Future<PushTap?> initialTap() async {
     final message = await _messaging.getInitialMessage();
     return message == null ? null : PushTap.fromData(message.data);
