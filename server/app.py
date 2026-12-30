@@ -14,7 +14,7 @@ from . import auth, errors, store as store_module
 from .config import ConfigError, Settings, load_settings
 from .fake_store import FakeStore
 from .models import (CapitalLimitRequest, CapitalLimitResponse, ConfirmRequest, DeviceRequest, DeviceResponse,
-                     Health, Home, LoginRequest, LoginResponse, LogoutResponse, MarketName, NewsList, OrderDetail, OrderList,
+                     Health, Home, LoginRequest, LoginResponse, LogoutRequest, LogoutResponse, MarketName, NewsList, OrderDetail, OrderList,
                      OrderState, PositionList, ResumeRequest, ResumeResponse, Results, Safety, SkipRequest,
                      StopRequest, StopResponse)
 from .store import Store
@@ -85,9 +85,12 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_login)])
 
     @v1.post("/logout", response_model=LogoutResponse)
-    def logout(claims: dict = Depends(require_login)):
+    def logout(body: Optional[LogoutRequest] = None, claims: dict = Depends(require_login)):
         # Only this token's id is cancelled; a token from another phone has its own id and keeps working.
-        revoked.revoke(str(claims["jti"]), datetime.fromtimestamp(claims["exp"], auth.DHAKA), clock())
+        # With an installation_id that phone also stops getting notifications. An unknown id changes nothing and the
+        # answer is the same. The id is never logged.
+        revoked.revoke(str(claims["jti"]), datetime.fromtimestamp(claims["exp"], auth.DHAKA), clock(),
+                       phone=body.installation_id if body else None, remove_phone=store.remove_device)
         return {"logged_out": True}
 
     @v1.get("/home", response_model=Home)

@@ -1,13 +1,21 @@
 """P6: the sender that runs on the server. Firebase is replaced by a stand-in and nothing uses the internet. The
 database part runs as tradebot_server. All data is invented."""
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
+from fastapi.testclient import TestClient
 from firebase_admin import messaging
 
 import test_api_records as ta
 import test_push as tp
-from server import push, send_push
+import test_server as ts
+import testdb
+from core import records
+from server import auth, push, send_push
+from server.app import create_app
+from server.config import load_settings
+from server.real_store import RealStore
 
 NOW = datetime.now(timezone.utc)
 
@@ -126,6 +134,54 @@ class TestDbBox(ta.ServerBase):
         self.assertEqual(self.send(FakeSender(gone={"phone-a"}, fail={"phone-b"})), 0)
         self.assertEqual(self.srv.phones(), ["phone-b"])
         self.assertEqual([(sent, tries) for _, sent, tries in self.rows()], [(False, 1)])
+
+
+class TestLogoutStopsThePhone(ta.ServerBase):
+    """POST /v1/logout on the real database: the sender leaves that phone out, until it registers again."""
+
+    def setUp(self):
+        super().setUp()
+        self.open = lambda: records.Records(testdb.as_user("tradebot_server"))
+        clock = ts.Clock()
+        self.app = create_app(load_settings(ts.good_env()), RealStore(self.open, clock), now=clock,
+                              revoked=auth.DbRevokedTokens(self.open))
+        self.client = TestClient(self.app, raise_server_exceptions=False)
+        for phone in ("phone-a", "phone-b"):
+            self.srv.register_device(phone, "android")
+
+    def bearer(self):
+        r = self.client.post("/v1/login", json={"username": ts.USER, "password": ts.PASSWORD})
+        self.assertEqual(r.status_code, 200, r.text)
+        return {"Authorization": f"Bearer {r.json()['token']}"}
+
+    def send(self, title):
+        self.rec.add_message("dse", "new_order", title, "body")
+        sender = FakeSender()
+        push.send_pending(send_push.DbBox(self.srv), sender, NOW + timedelta(minutes=1))
+        return sorted(phone for phone, _, _ in sender.calls)
+
+    def test_the_sender_leaves_the_phone_out_until_it_registers_again(self):
+        headers = self.bearer()
+        r = self.client.post("/v1/logout", headers=headers, json={"installation_id": "phone-a"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.send("one"), ["phone-b"])
+        self.assertEqual(self.client.get("/v1/home", headers=headers).status_code, 401)
+        self.client.post("/v1/devices", headers=self.bearer(), json={"installation_id": "phone-a", "platform": "android"})
+        self.assertEqual(self.send("two"), ["phone-a", "phone-b"])
+
+    def test_if_the_token_cannot_be_cancelled_the_phone_is_not_removed_either(self):
+        headers = self.bearer()
+        with mock.patch.object(records.Records, "revoke_token", side_effect=RuntimeError("boom")):
+            r = self.client.post("/v1/logout", headers=headers, json={"installation_id": "phone-a"})
+        self.assertEqual(r.status_code, 500)
+        self.assertEqual(self.srv.phones(), ["phone-a", "phone-b"])
+
+    def test_an_id_the_database_cannot_hold_matches_nothing(self):
+        headers = self.bearer()
+        r = self.client.post("/v1/logout", headers=headers, json={"installation_id": "phone\x00a"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.srv.phones(), ["phone-a", "phone-b"])
+        self.assertEqual(self.client.get("/v1/home", headers=headers).status_code, 401)
 
 
 if __name__ == "__main__":

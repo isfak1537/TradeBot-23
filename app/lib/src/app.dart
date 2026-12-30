@@ -63,6 +63,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     if (_stage == _Stage.loggedOut) unawaited(_retryUnregister());
+    _retryLogout();
     if (_stage != _Stage.loggedIn) return;
     _session.resumes.value++;
   }
@@ -76,6 +77,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     }
     final token = await widget.api.tokens.read();
     if (!mounted) return;
+    _retryLogout(); // a logout the server has not heard of does not wait for a login
     _pending ??= started;
     setState(() => _stage = token == null ? _Stage.loggedOut : _Stage.loggedIn);
     if (token != null) {
@@ -96,8 +98,19 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) => _openPending());
   }
 
+  Future<void>? _retrying;
+
+  void _retryLogout() {
+    final now = widget.now ?? DateTime.now;
+    _retrying ??= widget.api.retryLogout(now()).then((phoneStays) {
+      if (phoneStays && mounted) setState(() => _stillOn = true);
+    }).catchError((Object _) {}).whenComplete(() => _retrying = null);
+  }
+
   Future<void> _enablePush() async {
     try {
+      // A retry still on its way may carry this phone's id; registering must come after it.
+      await _retrying;
       await widget.api.tokens.setUnregisterPending(false); // logged in again, so an old logout no longer counts
       if (await widget.push.askPermission()) await widget.push.register();
     } catch (_) {
@@ -128,6 +141,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   Future<void> _sendId(String id) async {
     if (_stage != _Stage.loggedIn) return;
     try {
+      await widget.api.tokens.setInstallationId(id); // logout sends it
       await widget.api.registerDevice(id);
     } on LoginExpired {
       _expire();
@@ -177,12 +191,15 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
 
   bool _loggingOut = false;
   bool _notTold = false;
+  bool _offline = false;
+  bool _stillOn = false; // the server could not remove this phone
 
   Future<void> _logout() async {
     if (_loggingOut) return; // a double tap sends one request
     _loggingOut = true;
     _session.loggingOut.value = true;
     final told = await widget.api.logout(); // tells the server, and removes the token from the phone either way
+    final waiting = widget.api.lastLogoutOffline && await widget.api.tokens.pendingLogout() != null;
     // This phone stops getting notifications. It must not hold the logout up. An expired login does not do this.
     unawaited(_unregister());
     _loggingOut = false;
@@ -192,6 +209,9 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
       setState(() {
         _expired = false;
         _notTold = !told;
+        // Without an id nothing is waiting, and no notification can come to this phone.
+        _offline = waiting;
+        _stillOn = widget.api.lastLogoutPhoneStays;
         _stage = _Stage.loggedOut;
       });
     }
@@ -208,11 +228,17 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
         home: switch (_stage) {
           _Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
           _Stage.loggedOut => LoginScreen(
-              key: ValueKey('login-$_expired-$_notTold'),
-              notice: _expired ? Words.sessionExpired : (_notTold ? Words.loggedOutNotTold : null),
+              key: ValueKey('login-$_expired-$_notTold-$_offline'),
+              notice: _stillOn
+                  ? Words.loggedOutStillOn
+                  : _expired
+                      ? Words.sessionExpired
+                      : (_offline ? Words.loggedOutOffline : (_notTold ? Words.loggedOutNotTold : null)),
               onLoggedIn: () => setState(() {
                 _expired = false;
                 _notTold = false;
+                _offline = false;
+                _stillOn = false;
                 _stage = _Stage.loggedIn;
                 _afterLogin();
               }),

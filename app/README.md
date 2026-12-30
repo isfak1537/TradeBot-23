@@ -34,6 +34,6 @@ no notifications. The first Android build downloads Android SDK Platform 34, whi
 
 ## Notes
 
-- The login token is the only secret on the phone. It is kept in the phone's secure storage and removed at logout.
+- The login token is the only secret on the phone. It is kept in the phone's secure storage and removed at logout. If the server could not be told about the logout, a copy waits there only to send it, until the server answers or the token expires.
 - Android: auto-backup is switched off, so a backup never copies the token.
 - The font Anek Bangla is bundled in `assets/fonts/` (SIL Open Font License 1.1, see `OFL.txt` there).

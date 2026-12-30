@@ -303,3 +303,7 @@ class FakeStore(Store):
         with self._lock:
             self._devices.add((installation_id, platform))
             return True
+
+    def remove_device(self, installation_id):
+        with self._lock:
+            self._devices = {d for d in self._devices if d[0] != installation_id}

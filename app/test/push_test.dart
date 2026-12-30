@@ -150,6 +150,127 @@ void main() {
     expect(s.server.calls('GET', '/v1/home'), isEmpty);
   });
 
+  group('logout takes this phone off the server', () {
+    const offlineText = 'Internet নেই, তাই এই phone-এ notification আরও কিছুক্ষণ আসতে পারে। Internet চালু করে app একবার খুলুন।';
+
+    const stillOnText = 'এই phone-এ notification এখনো আসতে পারে। আবার login করে একবার Logout চাপুন।';
+
+    Future<S> loggedIn(WidgetTester t) async {
+      final f = setup(token: goodToken);
+      final s = S(f.server, f.tokens, f.api);
+      await s.tokens.setLoginExpiry('2026-12-28T23:00:00+06:00');
+      await open(t, s, FakePush());
+      return s;
+    }
+
+    Future<S> loggedOutOffline(WidgetTester t) async {
+      final s = await loggedIn(t);
+      s.server.offline = true;
+      await tap(t, key('logout'));
+      s.server.offline = false;
+      s.server.seen.clear();
+      return s;
+    }
+
+    List<Seen> logouts(S s) => s.server.calls('POST', '/v1/logout').toList();
+
+    testWidgets('logout sends the installation id', (t) async {
+      final s = await loggedIn(t);
+      await tap(t, key('logout'));
+      expect(logouts(s).single.json, {'installation_id': 'installation-1'});
+      expect(await s.tokens.pendingLogout(), isNull);
+      expect(find.text(offlineText), findsNothing);
+    });
+
+    testWidgets('without internet the app says at once that notifications may still come', (t) async {
+      final s = await loggedOutOffline(t);
+      expect(find.text(offlineText), findsOneWidget);
+      expect(await s.tokens.read(), isNull);
+      expect((await s.tokens.pendingLogout())!.installationId, 'installation-1');
+    });
+
+    testWidgets('a server error keeps the old message, and is tried again too', (t) async {
+      final s = await loggedIn(t);
+      s.server.failLogoutWith = 500;
+      await tap(t, key('logout'));
+      expect(find.text(Words.loggedOutNotTold), findsOneWidget);
+      expect(await s.tokens.pendingLogout(), isNotNull);
+    });
+
+    testWidgets('the next start sends it again with the old token, without a login, and only that', (t) async {
+      final s = await loggedOutOffline(t);
+      await open(t, s, FakePush());
+      final sent = logouts(s).single;
+      expect(sent.json, {'installation_id': 'installation-1'});
+      expect(sent.headers['authorization'], 'Bearer $goodToken');
+      expect(s.server.seen.length, 1); // the old token opens no page
+      expect(await s.tokens.pendingLogout(), isNull);
+      expect(find.text(Words.loginButton), findsOneWidget);
+      await open(t, s, FakePush());
+      expect(logouts(s).length, 1);
+    });
+
+    testWidgets('it is also sent when the client comes back to the app, and kept while still offline', (t) async {
+      final s = await loggedOutOffline(t);
+      s.server.offline = true;
+      await open(t, s, FakePush());
+      expect(await s.tokens.pendingLogout(), isNotNull);
+      s.server.offline = false;
+      s.server.seen.clear();
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
+          AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await t.pumpAndSettle();
+      expect(logouts(s).length, 1);
+      expect(await s.tokens.pendingLogout(), isNull);
+    });
+
+    testWidgets('an expired token is deleted and not sent', (t) async {
+      final s = await loggedOutOffline(t);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(TradeBotApp(api: s.api, now: () => DateTime.utc(2026, 12, 30), linkOpener: (_) async => true, push: FakePush()));
+      await t.pumpAndSettle();
+      expect(logouts(s), isEmpty);
+      expect(await s.tokens.pendingLogout(), isNull);
+      expect(find.text(stillOnText), findsOneWidget);
+    });
+
+    testWidgets('logout with an expired token says that notifications may still come', (t) async {
+      final s = await loggedIn(t);
+      s.server.tokenValid = false; // the server answers 401 and removes no phone
+      await tap(t, key('logout'));
+      expect(find.text(stillOnText), findsOneWidget);
+      expect(await s.tokens.read(), isNull);
+      expect(await s.tokens.pendingLogout(), isNull);
+    });
+
+    testWidgets('a token the server already refuses is deleted', (t) async {
+      final s = await loggedOutOffline(t);
+      s.server.tokenValid = false;
+      await open(t, s, FakePush());
+      expect(await s.tokens.pendingLogout(), isNull);
+      expect(find.text(stillOnText), findsOneWidget);
+    });
+
+    testWidgets('after a new login the old token is cancelled without the id, so this phone stays on', (t) async {
+      final s = await loggedOutOffline(t);
+      s.server.offline = true;
+      await open(t, s, FakePush());
+      s.server.offline = false;
+      s.server.failLogoutWith = 500; // still not told at the login screen
+      await t.enterText(key('username'), goodUser);
+      await t.enterText(key('password'), goodPassword);
+      await tap(t, key('login-button'));
+      s.server.failLogoutWith = null;
+      s.server.seen.clear();
+      await open(t, s, FakePush());
+      expect(logouts(s).single.json, isEmpty);
+      expect(find.text(stillOnText), findsNothing); // logged in: the next logout removes this phone
+      expect(devices(s.server), [{'installation_id': 'installation-1', 'platform': 'android'}]);
+    });
+  });
+
   group('logout while Firebase cannot be reached', () {
     Future<(S, FakePush)> loggedOutOffline(WidgetTester t) async {
       final f = setup(token: goodToken);

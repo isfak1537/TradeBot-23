@@ -27,6 +27,13 @@ class _LoginScreenState extends State<LoginScreen> {
     _message = widget.notice;
   }
 
+  /// A notice can arrive while the screen is open. What the client has typed stays.
+  @override
+  void didUpdateWidget(LoginScreen old) {
+    super.didUpdateWidget(old);
+    if (widget.notice != old.notice) _message = widget.notice;
+  }
+
   @override
   void dispose() {
     _user.dispose();

@@ -44,6 +44,10 @@ class LoginResponse(BaseModel):
     expires_at: str
 
 
+class LogoutRequest(BaseModel):
+    installation_id: Optional[str] = Field(default=None, min_length=1, max_length=256)
+
+
 class LogoutResponse(BaseModel):
     logged_out: bool
 

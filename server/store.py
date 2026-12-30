@@ -74,3 +74,7 @@ class Store(ABC):
     @abstractmethod
     def register_device(self, installation_id: str, platform: str) -> bool:
         """Safe to call twice with the same phone."""
+
+    @abstractmethod
+    def remove_device(self, installation_id: str) -> None:
+        """No more notifications to this phone, until it registers again. An unknown id changes nothing."""
