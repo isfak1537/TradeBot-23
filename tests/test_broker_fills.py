@@ -706,6 +706,129 @@ class TestRepair(Repair):
             self.repair(["split"])
 
 
+class TestRepairRecordsTheFills(Repair):
+    """Fills that the repair itself takes into the book are written to `orders`, each exactly once."""
+
+    def setUp(self):
+        Base.setUp(self)  # without the three shares that Repair starts with
+
+    def filled(self):
+        """What the broker filled, as rows of `orders`."""
+        return sorted((r["trade_date"], r["symbol"], r["side"], r["filled_qty"], r["filled_price"], "paper", r["reason"])
+                      for r in self.rows("filled"))
+
+    def recorded(self):
+        return sorted(o for o in self.rec.orders("dse") if o[6] != "repair")
+
+    def repairs(self):
+        return [(o[1], o[2], o[3]) for o in self.rec.orders("dse") if o[6] == "repair"]
+
+    def bought(self):
+        """Three buys filled at the broker that no daily run has taken yet."""
+        self.daily("2026-12-14")
+        self.execute("2026-12-15")
+        self.fill_all()
+        self.script.buy = False
+        return sorted(self.broker.held)[0]
+
+    def test_every_filled_buy_once_plus_the_repair_and_nothing_after_no(self):
+        sym = self.bought()
+        self.broker.held[sym] -= 1
+        self.execute("2026-12-15", "09:45")  # it sees the fills and the difference
+        book, signals = self.book(), self.rec.signals("dse")
+        self.assertFalse(self.repair(["trade"], agree="no")[0])
+        self.assertEqual((self.book(), self.rec.signals("dse"), self.rec.orders("dse")), (book, signals, []))
+        self.assertTrue(self.repair(["trade"])[0])
+        self.assertEqual(len(self.filled()), 3)
+        self.assertEqual(self.recorded(), self.filled())
+        self.assertEqual(self.repairs(), [(sym, "SELL", 1)])
+        everything = self.rec.orders("dse")
+        self.daily("2026-12-15")
+        self.assertEqual(self.rec.orders("dse"), everything)
+        self.daily("2026-12-15")
+        self.daily("2026-12-16")
+        self.assertEqual(self.rec.orders("dse"), everything)
+
+    def test_a_part_fill_already_recorded_gets_the_final_total_once(self):
+        self.daily("2026-12-14")
+        self.execute("2026-12-15")
+        first = self.rows()[0]
+        self.broker.fill(first["id"], 2, first["last_close"])
+        self.script.buy = False
+        self.daily("2026-12-15")
+        self.assertEqual([o[3] for o in self.rec.orders("dse")], [2])
+        self.fill_all()
+        self.broker.held[first["symbol"]] += 1
+        self.assertTrue(self.repair(["trade"])[0])
+        self.assertEqual(self.recorded(), self.filled())
+        self.assertEqual(self.repairs(), [(first["symbol"], "BUY", 1)])
+
+    def test_a_filled_sale_is_recorded_with_its_return(self):
+        self.holding()
+        self.script.sell = True
+        self.daily("2026-12-16")
+        self.execute("2026-12-17")
+        self.fill_all()
+        self.script.sell = False
+        sym = sorted(r["symbol"] for r in self.rows("placed", "SELL") or self.rows(side="SELL"))[0]
+        self.broker.held[sym] = self.broker.held.get(sym, 0) + 2
+        lines = ["trade", "yes"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(repair.run(self.cfg, self.plugin, self.rec, lambda prompt="": lines.pop(0),
+                                       now=ny("2026-12-18", "08:00")))
+        self.assertEqual(self.recorded(), self.filled())
+        self.assertEqual(len(self.rec.sale_returns("dse", "paper")), 3)
+
+
+class TestRepairSaysWhatTheBookRefuses(Repair):
+    REFUSED = "Broker-এর একটি fill হিসাবে নেওয়া যায়নি"
+    WHY = "2.5 is not a whole number of shares"
+
+    def setUp(self):
+        Base.setUp(self)
+        self.daily("2026-12-14")
+        self.execute("2026-12-15")
+        self.odd, *others = self.rows()
+        self.broker.fill(self.odd["id"], 2.5, self.odd["last_close"])  # a fill the book cannot take
+        self.broker.end(self.odd["id"], "cancelled")
+        for row in others:
+            self.broker.fill(row["id"], self.broker.orders[row["id"]].qty, row["last_close"])
+        self.script.buy = False
+        self.sym = self.odd["symbol"]
+
+    def told(self):
+        return [m["body"] for m in self.messages(self.REFUSED)]
+
+    def test_the_lead_reads_it_before_yes_and_one_message_is_written_with_the_repair(self):
+        self.broker.held[self.sym] = 2
+        self.execute("2026-12-15", "09:45")
+        before = self.book()
+        saved, out = self.repair(["trade"], agree="no")
+        self.assertFalse(saved)
+        self.assertIn(f"BUY {self.sym}: {self.WHY}", out)
+        self.assertEqual((self.told(), self.book(), self.rec.orders("dse")), ([], before, []))
+        with mock.patch.object(self.rec, "put_block", side_effect=RuntimeError("power cut")):
+            with self.assertRaises(RuntimeError):
+                self.repair(["trade"])
+        self.assertEqual((self.told(), self.book()), ([], before))  # rolled back together
+        saved, out = self.repair(["trade"])
+        self.assertTrue(saved)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn(self.sym, self.told()[0])
+        self.daily("2026-12-15")
+        self.daily("2026-12-16")
+        self.assertEqual(len(self.told()), 1)
+
+    def test_one_that_a_daily_run_already_reported_is_shown_and_not_written_again(self):
+        self.daily("2026-12-15")
+        self.assertEqual(len(self.told()), 1)
+        self.broker.held[self.sym] += 1
+        saved, out = self.repair(["trade"])
+        self.assertTrue(saved)
+        self.assertIn(f"BUY {self.sym}: {self.WHY}", out)
+        self.assertEqual(len(self.told()), 1)
+
+
 class TestOneAtATime(Base):
     def test_execute_and_repair_do_nothing_while_the_daily_run_holds_the_market(self):
         self.daily("2026-12-14")

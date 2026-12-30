@@ -16,7 +16,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `state` | The paper book (`dse`), the real book (`dse:real`) and the paper book without news (`dse:nonews`) | bot | bot, server |
 | `paper_days` | One row per counted day on fake money | bot | bot, server |
 | `orders` | Fills in the books and the fills the client reported, with `ret`, the return of a sale after fees | bot | bot, server |
-| `broker_orders` | Orders the bot sends to a broker itself, one per signal | bot (`core/executor.py`) | bot only |
+| `broker_orders` | Orders the bot sends to a broker itself, one per signal | bot (`core/executor.py`) | bot, server (read only, for the holdings) |
 | `broker_blocks` | Why nothing is sent for a market: `unknown` and `mismatch` with the shares, `unreadable` with what failed | bot (`core/executor.py`) | bot only |
 | `signals` | One row per order or low balance suggestion shown to the client | bot; server changes only `state`, `filled_qty`, `filled_price` | bot, server |
 | `equity` | Value per market, book and date | bot | server, bot |
@@ -213,7 +213,9 @@ A paper day counts only when the broker was read, matched the book and the state
 quantities; for each share the lead types `split` (the total cost stays) or `trade` (missing shares count as sold and
 extra shares as bought at the newest close, with the book's cash). It is refused while an order is open or the cash is not
 enough. The peak never goes down and a halted book stays halted. It saves only after `yes`, expires the waiting rows and
-sends nothing to the broker. Each `trade` adds a row to `orders` with the key `sig:repair:...`.
+sends nothing to the broker. Fills that no daily run had taken yet go into the book and into `orders`, as a daily run
+records them. A fill that the book cannot take is shown with its reason before the `yes`; the message a daily run writes
+for it is saved with the repair, unless a daily run has written it already. Each `trade` adds a row to `orders` with the key `sig:repair:...`.
 
 `execute`, `daily`, `news` and `repair` of one market never change a book or an order at the same time (a session advisory
 lock). `daily` and `news` wait for it; `execute` and `repair` give up.
