@@ -1,9 +1,16 @@
-// Notifications (P6). The app talks to this interface only, so the tests can stand in for Firebase. The real Firebase
-// version comes when the Firebase project exists; until then the app uses NoPush and behaves as before.
+// Notifications (P6). The app talks to this interface only, so the tests can stand in for Firebase. The real version is
+// in firebase_push.dart. A build without the Firebase config file uses NoPush and has no notifications.
 
 /// What a tap on a notification asks for. No order id means: just open Main.
 class PushTap {
   const PushTap(this.orderId);
+
+  /// The server puts the order in the notification's data as `order_id`.
+  factory PushTap.fromData(Map<String, dynamic> data) {
+    final id = data['order_id'];
+    return PushTap(id is String && id.isNotEmpty ? id : null);
+  }
+
   final String? orderId;
 }
 

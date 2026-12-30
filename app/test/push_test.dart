@@ -1,18 +1,21 @@
 // Notifications (P6). A fake stands in for Firebase, so nothing leaves the computer. All data is invented.
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tradebot_app/src/app.dart';
 import 'package:tradebot_app/src/push.dart';
 import 'package:tradebot_app/src/strings.dart';
 
 import 'fake_server.dart';
-import 'screens_test.dart' show idA, key, start, tap;
+import 'screens_test.dart' show S, idA, key, start, tap;
 
 class FakePush implements Push {
   FakePush({this.allow = true, this.initial});
   final bool allow;
   final PushTap? initial;
   int asked = 0, registered = 0, unregistered = 0;
+  bool offline = false; // unregister fails
   final idsCtl = StreamController<String>.broadcast();
   final tapsCtl = StreamController<PushTap>.broadcast();
 
@@ -35,7 +38,17 @@ class FakePush implements Push {
   @override
   Future<PushTap?> initialTap() async => initial;
   @override
-  Future<void> unregister() async => unregistered++;
+  Future<void> unregister() async {
+    unregistered++;
+    if (offline) throw Exception('no connection');
+  }
+}
+
+/// Closes the app and opens it again: the same server and the same phone storage.
+Future<void> open(WidgetTester t, S s, Push push) async {
+  await t.pumpWidget(const SizedBox());
+  await t.pumpWidget(TradeBotApp(api: s.api, now: () => DateTime(2026, 12, 28, 9), linkOpener: (_) async => true, push: push));
+  await t.pumpAndSettle();
 }
 
 List<Map<String, dynamic>> devices(FakeServer s) => [for (final c in s.calls('POST', '/v1/devices')) c.json];
@@ -113,5 +126,64 @@ void main() {
     await tap(t, key('login-button'));
     await tap(t, key('logout'));
     expect(p.unregistered, 1);
+  });
+
+  group('logout while Firebase cannot be reached', () {
+    Future<(S, FakePush)> loggedOutOffline(WidgetTester t) async {
+      final f = setup(token: goodToken);
+      final s = S(f.server, f.tokens, f.api);
+      final p = FakePush()..offline = true;
+      await open(t, s, p);
+      await tap(t, key('logout'));
+      expect(p.unregistered, 1);
+      return (s, p);
+    }
+
+    testWidgets('it is tried again at the next start, until it works', (t) async {
+      final (s, _) = await loggedOutOffline(t);
+      final stillOffline = FakePush()..offline = true;
+      await open(t, s, stillOffline);
+      final online = FakePush();
+      await open(t, s, online);
+      final later = FakePush();
+      await open(t, s, later);
+      expect((stillOffline.unregistered, online.unregistered, later.unregistered), (1, 1, 0));
+    });
+
+    testWidgets('it is tried again when the client comes back to the app', (t) async {
+      final (_, p) = await loggedOutOffline(t);
+      p.offline = false;
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
+          AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await t.pumpAndSettle();
+      expect(p.unregistered, 2);
+    });
+
+    testWidgets('a new login cancels it: this phone should get notifications again', (t) async {
+      final (s, _) = await loggedOutOffline(t);
+      await open(t, s, FakePush()..offline = true);
+      s.server.revoked = false; // the real server gives a new token; this stand-in has only one
+      await t.enterText(key('username'), goodUser);
+      await t.enterText(key('password'), goodPassword);
+      await tap(t, key('login-button'));
+      final next = FakePush();
+      await open(t, s, next);
+      expect((next.unregistered, next.registered), (0, 1));
+    });
+
+    testWidgets('a phone that never logged out is not unregistered at the login screen', (t) async {
+      final p = FakePush();
+      await start(t, token: null, push: p);
+      expect(p.unregistered, 0);
+    });
+  });
+
+  test('the data of a notification says which order to open', () {
+    expect(PushTap.fromData({'order_id': idA}).orderId, idA);
+    expect(PushTap.fromData({}).orderId, isNull);
+    expect(PushTap.fromData({'order_id': ''}).orderId, isNull);
+    expect(PushTap.fromData({'order_id': 7}).orderId, isNull);
   });
 }

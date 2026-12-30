@@ -58,7 +58,9 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   /// and Skip keep what was typed.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || _stage != _Stage.loggedIn) return;
+    if (state != AppLifecycleState.resumed) return;
+    if (_stage == _Stage.loggedOut) unawaited(_retryUnregister());
+    if (_stage != _Stage.loggedIn) return;
     _session.resumes.value++;
   }
 
@@ -73,7 +75,11 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     if (!mounted) return;
     _pending ??= started;
     setState(() => _stage = token == null ? _Stage.loggedOut : _Stage.loggedIn);
-    if (token != null) _afterLogin();
+    if (token != null) {
+      _afterLogin();
+    } else {
+      unawaited(_retryUnregister());
+    }
   }
 
   late final StreamSubscription<String> _ids;
@@ -88,9 +94,30 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
 
   Future<void> _enablePush() async {
     try {
+      await widget.api.tokens.setUnregisterPending(false); // logged in again, so an old logout no longer counts
       if (await widget.push.askPermission()) await widget.push.register();
     } catch (_) {
       // No notifications this time; the next start tries again.
+    }
+  }
+
+  /// Stops notifications after a logout. Without a connection Firebase cannot be told, so it is remembered and tried
+  /// again when the app is opened or comes back. An expired login never does this.
+  Future<void> _unregister() async {
+    try {
+      await widget.api.tokens.setUnregisterPending(true);
+      await widget.push.unregister();
+      await widget.api.tokens.setUnregisterPending(false);
+    } catch (_) {
+      // Still pending.
+    }
+  }
+
+  Future<void> _retryUnregister() async {
+    try {
+      if (await widget.api.tokens.unregisterPending()) await _unregister();
+    } catch (_) {
+      // Storage not readable now; the next start tries again.
     }
   }
 
@@ -146,7 +173,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     _session.loggingOut.value = true;
     final told = await widget.api.logout(); // tells the server, and removes the token from the phone either way
     // This phone stops getting notifications. It must not hold the logout up. An expired login does not do this.
-    unawaited(widget.push.unregister().catchError((_) {}));
+    unawaited(_unregister());
     _loggingOut = false;
     _session.loggingOut.value = false;
     _navigator.currentState?.popUntil((r) => r.isFirst);
