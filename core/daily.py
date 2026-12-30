@@ -228,7 +228,8 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
     today = today or plugin.today(now)
     first = (date.fromisoformat(today) - timedelta(days=HISTORY_DAYS)).isoformat()
     data = plugin.load_history(first, today, symbols=universe, use_cache=False)
-    lines = [f"[{name}] Daily report · mode {mode.upper()}"]
+    top = "PRACTICE STRATEGY · " if getattr(strategy, "practice", False) else ""
+    lines = [f"{top}[{name}] Daily report · mode {mode.upper()}"]
     if fails:
         lines.append(f"{cfg['mode'].capitalize()} mode refused; running in {mode} mode because:")
         lines += [f"  - {c}: {why}" for c, _, why in fails]
@@ -511,6 +512,8 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         lines.append(f"Broker cash {cfg['currency']} {at_broker.cash:,.2f} · book cash {cfg['currency']} {book.cash:,.2f}")
     if mode == "paper" and book.confirm:
         lines.append("Not counted as a paper day: paper_confirm is on (a rehearsal)")
+    elif mode == "paper" and getattr(strategy, "practice", False):
+        lines.append("Not counted as a paper day: practice strategy")
     elif mode == "paper":
         # Only a run on the price date itself counts. A caught-up date never does, nor a day with Stop on.
         if stopped:

@@ -1,6 +1,9 @@
+from core.strategy import is_practice
+
 MODES = ("off", "paper", "alert", "live")
 # In alert mode a person places orders with real money, so these checks apply there too.
 ALERT_CHECKS = ("backtest passed", "paper run", "client approval", "limits armed")
+PRACTICE = "a practice strategy never counts"
 
 
 def paper_days(cfg, records, h):
@@ -15,14 +18,17 @@ def paper_days(cfg, records, h):
 def live_checks(cfg, appr, records, strategy, h, plugin):
     rep = records.latest_report(cfg["name"], strategy)
     checks = []
-    if rep is None:
+    practice = is_practice(strategy)
+    if practice:
+        checks.append(("backtest passed", False, PRACTICE))
+    elif rep is None:
         checks.append(("backtest passed", False, "no backtest report"))
     elif rep["strategy_hash"] != h:
         checks.append(("backtest passed", False, "strategy code changed since the last backtest"))
     else:
         checks.append(("backtest passed", rep["passed"], f"report of {rep['created']}: {'PASS' if rep['passed'] else 'FAIL'}"))
     need = int(appr.get("paper_days_required", 20))
-    have = paper_days(cfg, records, h)
+    have = 0 if practice else paper_days(cfg, records, h)
     checks.append(("paper run", have >= need, f"{have} of {need} days"))
     limit = records.capital_limit(cfg["name"])
     ok = appr.get("client_approved") is True and limit is not None and limit > 0

@@ -20,7 +20,7 @@ def setup(market):
         plugin = importlib.import_module(f"plugins.{cfg['plugin']}").PLUGIN(cfg)
     except ModuleNotFoundError:
         raise SystemExit(f"Plug-in '{cfg['plugin']}' for {market} is not built yet")
-    name = cfg.get("strategy", "sma_20_50")
+    name = strat.name_for(cfg)
     return cfg, plugin, strat.load(name), strat.code_hash(name)
 
 

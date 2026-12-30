@@ -85,9 +85,11 @@ def run(cfg, plugin, strategy, h, records):
     s["gate1"] = i["trades"] >= 30 and i["pf"] > 1.3 and i["maxdd%"] > -20 and i["profit%"] > 0
     s["gate2"] = o["trades"] > 0 and o["pf"] > 1 and o["profit%"] > 0
     s["gate3"] = o["profit%"] > s["hold_out%"]
-    s["passed"] = bool(s["gate1"] and s["gate2"] and s["gate3"])
-    if plugin.backtest_note:
-        s["note"] = plugin.backtest_note
+    practice = getattr(strategy, "practice", False)
+    s["passed"] = bool(s["gate1"] and s["gate2"] and s["gate3"]) and not practice
+    notes = [plugin.backtest_note, "Practice strategy: its backtest never counts as passed." if practice else None]
+    if any(notes):
+        s["note"] = " ".join(n for n in notes if n)
     out = path("records", cfg["name"])
     os.makedirs(out, exist_ok=True)
     trades.to_csv(os.path.join(out, "backtest_trades.csv"), index=False)

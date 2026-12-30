@@ -569,6 +569,11 @@ Done when: the lead can follow the steps on a new server without asking a questi
 
 Both humans, 5 trading days, DSE in `paper` with `paper_confirm` true. No task is open.
 
+With these two settings DSE runs the practice strategy (`rehearsal_strategy`, see `docs/DATA.md`), so that there is
+something to confirm; `sma_20_50` gives too few signals in 5 days. The lead approved this for the rehearsal only. The
+rehearsal proves the machinery, not that any strategy earns money. After it, set `paper_confirm` to false: the normal
+strategy runs again in a new paper book.
+
 - [ ] Every run started by itself
 - [ ] Each day: prices match the DSE site for 5 shares
 - [ ] One order went from signal to news to app to confirm to holdings
