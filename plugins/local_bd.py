@@ -76,6 +76,7 @@ class LocalBD(MarketPlugin):
         return [s for s in syms if not self.skip_symbol(s)]
 
     def _fetch_one(self, sym, start, end, use_cache, pause=0.5):
+        """The cache file holds the full history for the backtest, so a load without the cache leaves it alone."""
         f = os.path.join(self.cache, f"{sym}.csv")
         if use_cache and os.path.exists(f):
             return clean(pd.read_csv(f))
@@ -88,7 +89,8 @@ class LocalBD(MarketPlugin):
             raw = PriceData(cache_dir=self.cache).get_price_history_df(sym, market="CSE", start_date=start, end_date=end)
             df = raw.rename(columns={"DATE": "date", "OPENP": "open", "HIGH": "high", "LOW": "low", "CLOSEP": "close", "VOLUME": "volume"})
             df = df[["date", "open", "high", "low", "close", "volume"]]
-        df.to_csv(f, index=False)
+        if use_cache:
+            df.to_csv(f, index=False)
         return clean(df)
 
     def load_history(self, start, end, symbols=None, use_cache=True):
