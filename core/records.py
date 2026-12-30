@@ -688,3 +688,34 @@ class Records:
     def token_revoked(self, token):
         return self.db.execute("SELECT 1 FROM revoked_tokens WHERE token_hash=%s",
                                (self._token_hash(token),)).fetchone() is not None
+
+    # ---- For the notification sender (task P6). It also connects as tradebot_server.
+
+    @contextlib.contextmanager
+    def claim_message(self, since, max_tries, skip=()):
+        """The oldest unsent message as {id, kind, title, body, signal_id}, or None. A `report` holds amounts and is
+        never given; nor is one created before `since`, one tried `max_tries` times, or an id in `skip`.
+
+        The row stays locked while the block is open, and a second sender passes over it (SKIP LOCKED). What the block
+        writes is saved when it ends; if it breaks off, nothing is saved and the message is free again. A sender that
+        dies after sending but before this save sends it once more: better than losing an order notice."""
+        with self.db.transaction():
+            rows = self._rows("SELECT id, kind, title, body, signal_id FROM messages WHERE sent IS NULL "
+                              "AND kind <> 'report' AND created >= %s AND tries < %s AND NOT (id = ANY(%s::bigint[])) "
+                              "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED", (since, max_tries, list(skip)))
+            yield rows[0] if rows else None
+
+    def message_sent(self, message_id, sent_at):
+        self.db.execute("UPDATE messages SET sent=%s WHERE id=%s", (sent_at, message_id))
+
+    def message_tried(self, message_id):
+        self.db.execute("UPDATE messages SET tries = tries + 1 WHERE id=%s", (message_id,))
+
+    def phones(self):
+        """The installation ids of the phones that are still registered."""
+        return [r[0] for r in self.db.execute("SELECT installation_id FROM devices WHERE removed_at IS NULL "
+                                              "ORDER BY installation_id").fetchall()]
+
+    def remove_phone(self, installation_id):
+        """The row stays; registering again brings the phone back."""
+        self.db.execute("UPDATE devices SET removed_at = now() WHERE installation_id=%s", (installation_id,))
