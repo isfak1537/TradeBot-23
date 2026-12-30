@@ -29,6 +29,7 @@ enum _Stage { starting, loggedOut, loggedIn }
 
 class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
   _Stage _stage = _Stage.starting;
   bool _expired = false;
   late final Session _session = Session(api: widget.api, now: widget.now ?? DateTime.now, onExpired: _expire, linkOpener: widget.linkOpener);
@@ -42,6 +43,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
       _pending = tap;
       _openPending();
     });
+    _arrived = widget.push.arrived.listen(_showArrived);
     _start();
   }
 
@@ -50,6 +52,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _ids.cancel();
     _taps.cancel();
+    _arrived.cancel();
     super.dispose();
   }
 
@@ -58,7 +61,9 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   /// and Skip keep what was typed.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || _stage != _Stage.loggedIn) return;
+    if (state != AppLifecycleState.resumed) return;
+    if (_stage == _Stage.loggedOut) unawaited(_retryUnregister());
+    if (_stage != _Stage.loggedIn) return;
     _session.resumes.value++;
   }
 
@@ -73,11 +78,16 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     if (!mounted) return;
     _pending ??= started;
     setState(() => _stage = token == null ? _Stage.loggedOut : _Stage.loggedIn);
-    if (token != null) _afterLogin();
+    if (token != null) {
+      _afterLogin();
+    } else {
+      unawaited(_retryUnregister());
+    }
   }
 
   late final StreamSubscription<String> _ids;
   late final StreamSubscription<PushTap> _taps;
+  late final StreamSubscription<String> _arrived;
   PushTap? _pending; // a tap that waits for the login
 
   /// Once logged in: ask for notifications, and open what a tap asked for.
@@ -88,9 +98,30 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
 
   Future<void> _enablePush() async {
     try {
+      await widget.api.tokens.setUnregisterPending(false); // logged in again, so an old logout no longer counts
       if (await widget.push.askPermission()) await widget.push.register();
     } catch (_) {
       // No notifications this time; the next start tries again.
+    }
+  }
+
+  /// Stops notifications after a logout. Without a connection Firebase cannot be told, so it is remembered and tried
+  /// again when the app is opened or comes back. An expired login never does this.
+  Future<void> _unregister() async {
+    try {
+      await widget.api.tokens.setUnregisterPending(true);
+      await widget.push.unregister();
+      await widget.api.tokens.setUnregisterPending(false);
+    } catch (_) {
+      // Still pending.
+    }
+  }
+
+  Future<void> _retryUnregister() async {
+    try {
+      if (await widget.api.tokens.unregisterPending()) await _unregister();
+    } catch (_) {
+      // Storage not readable now; the next start tries again.
     }
   }
 
@@ -103,6 +134,13 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     } catch (_) {
       // The next start sends it again.
     }
+  }
+
+  /// A notification while the app is open: show its title and ask the server again, as on coming back.
+  void _showArrived(String title) {
+    if (_stage != _Stage.loggedIn) return;
+    _messenger.currentState?.showSnackBar(SnackBar(content: Text(title)));
+    _session.resumes.value++;
   }
 
   Future<void> _openPending() async {
@@ -146,7 +184,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
     _session.loggingOut.value = true;
     final told = await widget.api.logout(); // tells the server, and removes the token from the phone either way
     // This phone stops getting notifications. It must not hold the logout up. An expired login does not do this.
-    unawaited(widget.push.unregister().catchError((_) {}));
+    unawaited(_unregister());
     _loggingOut = false;
     _session.loggingOut.value = false;
     _navigator.currentState?.popUntil((r) => r.isFirst);
@@ -163,6 +201,7 @@ class _TradeBotAppState extends State<TradeBotApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) => MaterialApp(
         title: 'TradeBot-23',
         navigatorKey: _navigator,
+        scaffoldMessengerKey: _messenger,
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         builder: (context, child) => SessionScope(session: _session, child: child!),

@@ -5,6 +5,10 @@ abstract class TokenStore {
   Future<String?> read();
   Future<void> write(String token);
   Future<void> clear();
+
+  /// True from a logout until Firebase has been told that this phone wants no more notifications.
+  Future<bool> unregisterPending();
+  Future<void> setUnregisterPending(bool pending);
 }
 
 /// The phone's secure storage (Keychain on iPhone, encrypted storage on Android).
@@ -12,6 +16,7 @@ class SecureTokenStore implements TokenStore {
   SecureTokenStore([FlutterSecureStorage? storage]) : _storage = storage ?? const FlutterSecureStorage();
 
   static const _key = 'login_token';
+  static const _pendingKey = 'push_unregister_pending';
   final FlutterSecureStorage _storage;
 
   @override
@@ -25,6 +30,13 @@ class SecureTokenStore implements TokenStore {
 
   @override
   Future<void> clear() => _storage.delete(key: _key);
+
+  @override
+  Future<bool> unregisterPending() async => await _storage.read(key: _pendingKey) == 'yes';
+
+  @override
+  Future<void> setUnregisterPending(bool pending) =>
+      pending ? _storage.write(key: _pendingKey, value: 'yes') : _storage.delete(key: _pendingKey);
 }
 
 /// For tests only.
@@ -32,6 +44,7 @@ class MemoryTokenStore implements TokenStore {
   MemoryTokenStore([this._token]);
 
   String? _token;
+  bool _pending = false;
 
   @override
   Future<String?> read() async => _token;
@@ -41,4 +54,10 @@ class MemoryTokenStore implements TokenStore {
 
   @override
   Future<void> clear() async => _token = null;
+
+  @override
+  Future<bool> unregisterPending() async => _pending;
+
+  @override
+  Future<void> setUnregisterPending(bool pending) async => _pending = pending;
 }

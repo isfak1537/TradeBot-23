@@ -24,13 +24,14 @@ Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeSe
   tweak?.call(s.server);
   await t.pumpWidget(TradeBotApp(api: s.api, now: now ?? () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true, push: push ?? NoPush()));
   await t.pumpAndSettle();
-  return S(s.server, s.tokens);
+  return S(s.server, s.tokens, s.api);
 }
 
 class S {
-  S(this.server, this.tokens);
+  S(this.server, this.tokens, this.api);
   final FakeServer server;
   final dynamic tokens;
+  final dynamic api;
 }
 
 Finder key(String k) => find.byKey(Key(k));
