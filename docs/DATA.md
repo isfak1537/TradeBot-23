@@ -40,7 +40,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
   the end, then `-3` and so on, and the old row stays `expired`. If it is `waiting`, it is kept as it is. If the client
   answered it (`placed`, `filled` or `skipped`), it is not issued again.
 - `trade_date` is the first trading day after `signal_date` on which the client can still act. Today counts only if the
-  run is saved before the market opens; the news step comes first, so a run that passes the opening gives the next day. `trading_days` and `opens` are in `config/markets.json`. Holidays are unknown.
+  run is saved before the market opens; the news step comes first, so a run that passes the opening gives the next day. `trading_days` and `opens` are in `config/markets.json`. A closed day of `dse` or `cse` is never a trade date (see Closed days).
   In paper the date is only what the app shows: it changes no fill. For a market that trades round the clock
   (`round_the_clock`), today counts too, in UTC.
 - Orders from the newest price date are saved as `waiting`, also when the bot runs late. Real-book signals from missed
@@ -114,6 +114,17 @@ alone make it lose over time.
 - While it runs, `backtest` and `checks` use it too, so the Safety screen shows the backtest as not passed. The
   results screen still shows the backtest of `strategy`.
 - Switching `paper_confirm` off starts a new paper book (see above): the practice holdings are not carried over.
+
+## Closed days (`dse`, `cse`)
+
+- `config/holidays.json` lists the closed days per market and year, one `"YYYY-MM-DD": "why"` line each, with the source.
+  The lead may edit it by hand. A date marked `(moon)` can change. Weekends need no line. `us` uses the broker's
+  calendar and `binance` never closes; neither reads the file.
+- A closed day is never a trade date, and `remind` and `watchdog` write nothing on it.
+- When the file has no list for the year of the next trade date, the daily report says so and weekdays are used.
+  An empty list counts as a list.
+- A missing or broken file, or a wrong date, stops `daily`, `remind` and `watchdog` of these two markets with a
+  message. The daily run saves no book and no signal; it records the failed run as any other.
 
 ## Crypto (`binance`)
 

@@ -54,6 +54,10 @@ class Base(unittest.TestCase):
         shutil.copytree(os.path.join(REAL_ROOT, "config"), os.path.join(self.tmp, "config"))
         shutil.copytree(os.path.join(REAL_ROOT, "strategies"), os.path.join(self.tmp, "strategies"))
         config.ROOT = self.tmp
+        # The tests have their own calendar: no holidays, so the real list does not move their invented dates.
+        empty = {str(year): {} for year in range(2025, 2029)}
+        with open(os.path.join(self.tmp, "config", "holidays.json"), "w", encoding="utf-8") as f:
+            json.dump({"dse": empty, "cse": empty}, f)
         self.cfg = config.market("dse")
         self.cfg["cache_dir"] = "data/cache"
         self.st = strat.load("sma_20_50")

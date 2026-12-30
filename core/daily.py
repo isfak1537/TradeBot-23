@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from core import broker as br
-from core import executor, gate, holdings, news as newsdesk, notify, quantity, signals
+from core import executor, gate, holdings, holidays, news as newsdesk, notify, quantity, signals
 from core.book import Book, price_text
 from core.config import path
 from core.records import BOOK_MODES
@@ -207,6 +207,7 @@ def _run(cfg, appr, plugin, strategy, h, records, today, now, sleep, news):
     if warning:
         box.warning(*warning)
         box.flush()
+    holidays.closed(cfg)  # a broken list of closed days stops the run here, before anything else is saved
     if mode == "off":
         with records.transaction():
             for book_name in ("paper", "real"):
@@ -500,6 +501,11 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         records.put_state(cfg["name"], dict(twin.book.state(), seen_resume=twin.marker), "nonews")
     lines.insert(1, f"Prices of {last} · data check {have[last]}/{len(universe)}")
     lines += notes
+    if not plugin.has_broker:  # a broker market has the broker's calendar
+        next_day = signals.trade_date(cfg, last, now)
+        if not holidays.has_list(cfg, next_day):
+            lines.append(f"No holiday list for {next_day[:4]} in config/holidays.json: weekdays only, so a holiday can "
+                         "be taken for a trading day.")
     if plugin.report_note:
         lines.append(plugin.report_note)
     if s.switched:
@@ -541,7 +547,8 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
     if book.broker:
         action = "The bot sends these orders itself"
     else:
-        action = "Place at the next open" if real else "Simulated at the next open"
+        action = ("Place at the next open" if real else "Answer in the app; nothing fills by itself" if book.confirm
+                  else "Simulated at the next open")
     lines += ["", f"Orders for the next trading day ({action}):"]
     listed = [o for o in book.pending if (o["sym"], o["side"]) not in answered]
     lines += [order_line(o, cfg["currency"]) for o in listed] or ["  none"]

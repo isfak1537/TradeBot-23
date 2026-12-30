@@ -2,7 +2,7 @@
 import math
 from datetime import date, datetime, time, timedelta, timezone
 
-from core import quantity
+from core import holidays, quantity
 from core.book import decimals, min_cost
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -11,7 +11,7 @@ WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 def trade_date(cfg, signal_date, now=None):
     """The first trading weekday after signal_date on which the client can still act at the time `now`.
     Today counts only before the market opens; a market that trades round the clock always counts today, in UTC.
-    Without `now` it is simply the next trading day. Holidays are unknown."""
+    Without `now` it is simply the next trading day. A closed day of config/holidays.json is never one."""
     days = cfg.get("trading_days")
     if not days:
         raise SystemExit(f"[{cfg['name']}] trading_days is not set in config/markets.json")
@@ -23,7 +23,8 @@ def trade_date(cfg, signal_date, now=None):
         local = now.astimezone(opens.tzinfo if opens else timezone.utc)
         before_open = opens is not None and local.time() < opens.replace(tzinfo=None)
         day = max(day, local.date() + timedelta(days=0 if before_open else 1))
-    while WEEKDAYS[day.weekday()] not in days:
+    shut = holidays.closed(cfg)
+    while WEEKDAYS[day.weekday()] not in days or day.isoformat() in shut:
         day += timedelta(days=1)
     return day.isoformat()
 

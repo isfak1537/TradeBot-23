@@ -5,7 +5,7 @@ import sys
 from datetime import time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from core import signals
+from core import holidays, signals
 
 DHAKA = timezone(timedelta(hours=6))  # for a market without an opening time
 
@@ -116,9 +116,11 @@ class Outbox:
 
 def remind(records, cfg, now):
     """One answer_due message per trade_date for orders still waiting for an answer, and one on every trading day while a
-    placed order has no result. Returns the printed text or None."""
+    placed order has no result. Nothing on a closed day. Returns the printed text or None."""
     local = local_time(cfg, now)
     today = local.date().isoformat()
+    if today in holidays.closed(cfg):
+        return None
     midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
     trading_day = signals.WEEKDAYS[local.weekday()] in cfg.get("trading_days", signals.WEEKDAYS)
     with records.transaction():
