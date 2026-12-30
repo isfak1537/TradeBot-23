@@ -176,7 +176,29 @@ Check the login lock from outside: it must count the phone's address, not Caddy'
 times from one network (the sixth says "too many attempts"), then once with the right password from another network
 (mobile data, for example). That one must work.
 
-## 7. An outside check that the server is alive
+## 7. Phone notifications
+
+The sender needs a secret key of the Firebase project. In the [Firebase console](https://console.firebase.google.com/):
+the project, **Project settings**, **Service accounts**, **Generate new private key**. It downloads a JSON file. Keep it
+out of the repository and never send it in a chat. Copy it from your computer to the server, then delete the copy on the
+server's home folder:
+
+    scp THE-FILE.json lead@SERVER:key.json
+    sudo install -m 640 -o root -g tradebot-api ~/key.json /etc/tradebot/firebase-service-account.json
+    rm ~/key.json
+    sudo nano /etc/tradebot/api.env      # FIREBASE_CREDENTIALS_FILE='/etc/tradebot/firebase-service-account.json'
+
+Then the timer, which runs the sender every 5 minutes:
+
+    sudo cp /opt/tradebot-api/deploy/tradebot-push.service /opt/tradebot-api/deploy/tradebot-push.timer /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now tradebot-push.timer
+    sudo systemctl start tradebot-push
+    sudo journalctl -u tradebot-push -n 20
+
+The log must show no error. A message gets 5 tries, one per run, and is not sent once it is a day old.
+
+## 8. An outside check that the server is alive
 
 The server cannot report that it is down. At any uptime-check service outside this server, add
 `https://api.example.com/health`, every 5 minutes, with a message to your phone or email when it fails.
@@ -204,7 +226,7 @@ As your own account:
     sudo systemctl restart tradebot-api
     curl https://api.example.com/health
 
-Both folders must be at the same commit. If the service or Caddy file changed, copy it again (steps 5 and 6).
+Both folders must be at the same commit. If a service, timer or Caddy file changed, copy it again (steps 5 to 7).
 
 ## Roll back
 
@@ -229,7 +251,3 @@ is lost, both are lost. At least once a week, run this **on your own computer**:
     scp -r tradebot@SERVER:TradeBot-23/backups tradebot-backups
 
 A backup holds the client's data. Keep the copy private and never put it in git.
-
-## Not part of this yet
-
-Sending phone notifications (task P6) is not on the schedule: nothing runs it yet.
