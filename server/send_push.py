@@ -57,6 +57,36 @@ class FirebaseSender:
             raise push.Gone() from None
 
 
+class _Counting:
+    """Passes each send on and counts what came of it."""
+
+    def __init__(self, sender):
+        self._sender, self.reached, self.failed = sender, 0, 0
+
+    def send(self, installation_id, title, body, data):
+        try:
+            self._sender.send(installation_id, title, body, data)
+        except push.Gone:
+            raise  # the phone is no longer registered: normal, not a failure
+        except Exception:
+            self.failed += 1
+            raise
+        self.reached += 1
+
+
+def run(box, sender, now) -> int:
+    """Sends what waits. Returns the exit code: 1 when sends were tried and none got through (a wrong key or Firebase
+    down), so that systemd shows the run as failed."""
+    counting = _Counting(sender)
+    sent = push.send_pending(box, counting, now)
+    if sent:
+        log.info("sent %d message(s)", sent)
+    if counting.failed and not counting.reached:
+        log.error("no notification could be sent (%d tries failed)", counting.failed)
+        return 1
+    return 0
+
+
 def main(env: Mapping[str, str] = os.environ) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
@@ -71,12 +101,9 @@ def main(env: Mapping[str, str] = os.environ) -> int:
         return 2
     rec = records.Records(url)
     try:
-        sent = push.send_pending(DbBox(rec), FirebaseSender(app), datetime.now(timezone.utc))
+        return run(DbBox(rec), FirebaseSender(app), datetime.now(timezone.utc))
     finally:
         rec.close()
-    if sent:
-        log.info("sent %d message(s)", sent)
-    return 0
 
 
 if __name__ == "__main__":

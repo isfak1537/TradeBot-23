@@ -196,7 +196,7 @@ Then the timer, which runs the sender every 5 minutes:
     sudo systemctl start tradebot-push
     sudo journalctl -u tradebot-push -n 20
 
-The log must show no error. A message gets 5 tries, one per run, and is not sent once it is a day old.
+The log must show no error (a run in which nothing could be sent is logged as an error and marked failed). A message gets 5 tries, one per run, and is not sent once it is a day old.
 
 ## 8. An outside check that the server is alive
 

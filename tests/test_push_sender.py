@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from firebase_admin import messaging
 
 import test_api_records as ta
+import test_push as tp
 from server import push, send_push
 
 NOW = datetime.now(timezone.utc)
@@ -75,6 +76,27 @@ class FakeSender:
         if installation_id in self.fail:
             raise OSError("network")
         self.calls.append((installation_id, title, data))
+
+
+class TestARunThatCannotSend(unittest.TestCase):
+    """A wrong key or Firebase down must be noticed: the run ends with an error, so systemd shows it as failed."""
+
+    def run_with(self, sender, phones=("phone-a",), messages=1):
+        box = tp.FakeBox([{"id": i} for i in range(1, messages + 1)], devices=phones)
+        return send_push.run(box, sender, tp.NOW)
+
+    def test_every_send_failing_is_an_error(self):
+        with self.assertLogs("tradebot.push", "ERROR"):
+            self.assertEqual(self.run_with(FakeSender(fail={"phone-a"}), messages=2), 1)
+
+    def test_one_phone_reached_is_not_an_error(self):
+        self.assertEqual(self.run_with(FakeSender(fail={"phone-a"}), phones=("phone-a", "phone-b")), 0)
+
+    def test_a_phone_that_is_gone_is_not_an_error(self):
+        self.assertEqual(self.run_with(FakeSender(gone={"phone-a"})), 0)
+
+    def test_nothing_waiting_is_not_an_error(self):
+        self.assertEqual(self.run_with(FakeSender(fail={"phone-a"}), messages=0), 0)
 
 
 class TestDbBox(ta.ServerBase):
