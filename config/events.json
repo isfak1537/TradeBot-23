@@ -1,0 +1,12 @@
+{
+  "_note": "Bonus shares of the shares we watch. The bot does not read this file in a run: it is the list to load into the database, the same on every machine. percent is the one in the DSE news. first_day is the first trading day after the record date. credit_date is the date of the DSE Dividend Disbursement notice, which says the shares are credited.",
+  "events": [
+    {"market": "dse", "symbol": "CITYBANK", "kind": "bonus", "percent": 12.5, "_record_date": "2025-05-22", "first_day": "2025-05-24", "credit_date": "2025-08-10", "link": "https://old.dsebd.org/old_news.php?inst=CITYBANK&criteria=3&archive=news"},
+    {"market": "dse", "symbol": "BRACBANK", "kind": "bonus", "percent": 12.5, "_record_date": "2025-05-25", "first_day": "2025-05-26", "credit_date": "2025-06-24", "link": "https://old.dsebd.org/old_news.php?inst=BRACBANK&criteria=3&archive=news"},
+    {"market": "dse", "symbol": "MIDLANDBNK", "kind": "bonus", "percent": 3, "_record_date": "2025-05-22", "first_day": "2025-05-24", "credit_date": "2025-07-15", "link": "https://old.dsebd.org/old_news.php?inst=MIDLANDBNK&criteria=3&archive=news"},
+    {"market": "dse", "symbol": "LOVELLO", "kind": "bonus", "percent": 5, "_record_date": "2025-11-06", "first_day": "2025-11-09", "credit_date": "2026-01-11", "link": "https://old.dsebd.org/old_news.php?inst=LOVELLO&criteria=3&archive=news"},
+    {"market": "dse", "symbol": "CITYBANK", "kind": "bonus", "percent": 15, "_record_date": "2026-05-03", "first_day": "2026-05-04", "credit_date": "2026-07-15", "link": "https://old.dsebd.org/old_news.php?inst=CITYBANK&criteria=3&archive=news"},
+    {"market": "dse", "symbol": "BRACBANK", "kind": "bonus", "percent": 15, "_record_date": "2026-05-17", "first_day": "2026-05-18", "credit_date": "2026-06-30", "link": "https://old.dsebd.org/old_news.php?inst=BRACBANK&criteria=3&archive=news"},
+    {"market": "dse", "symbol": "MIDLANDBNK", "kind": "bonus", "percent": 3, "_record_date": "2026-06-01", "first_day": "2026-06-02", "credit_date": "2026-07-27", "link": "https://old.dsebd.org/old_news.php?inst=MIDLANDBNK&criteria=3&archive=news"}
+  ]
+}

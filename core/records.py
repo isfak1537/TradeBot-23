@@ -567,6 +567,38 @@ class Records:
             cur.execute(query, values)
             return [plain(r) for r in cur.fetchall()]
 
+    # ---- Bonus shares (core/events.py). The server may read both tables and add an arrival, nothing else.
+
+    def add_event(self, event):
+        """event as core.events.check returns it. Returns its id, or None when this share has one of this kind that day."""
+        row = self.db.execute(
+            "INSERT INTO events (market, symbol, kind, ratio, first_day, credit_date, link) VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (market, symbol, first_day, kind) WHERE cancelled IS NULL DO NOTHING RETURNING id",
+            (event["market"], event["symbol"], event["kind"], None if event["ratio"] is None else numeric(event["ratio"]),
+             event["first_day"], event["credit_date"], event["link"])).fetchone()
+        return row[0] if row else None
+
+    def events(self, market, cancelled=False):
+        """The events of a market by first day. Cancelled ones only when asked for."""
+        return self._rows("SELECT * FROM events WHERE market=%s AND (%s OR cancelled IS NULL) ORDER BY first_day, id",
+                          (market, cancelled))
+
+    def cancel_event(self, event_id):
+        return self.db.execute("UPDATE events SET cancelled = now() WHERE id=%s AND cancelled IS NULL",
+                               (event_id,)).rowcount == 1
+
+    def set_credit_date(self, event_id, day):
+        return self.db.execute("UPDATE events SET credit_date=%s WHERE id=%s AND cancelled IS NULL",
+                               (day, event_id)).rowcount == 1
+
+    def add_arrival(self, event_id, book, qty):
+        """qty is the total that has arrived for this event in the book "paper" or "real"."""
+        self.db.execute("INSERT INTO event_arrivals (event_id, book, qty) VALUES (%s,%s,%s)", (event_id, book, numeric(qty)))
+
+    def arrivals(self, market):
+        return self._rows("SELECT a.* FROM event_arrivals a JOIN events e ON e.id = a.event_id WHERE e.market=%s "
+                          "ORDER BY a.id", (market,))
+
     def unfinished_orders(self, market):
         return self._rows('SELECT * FROM broker_orders WHERE market=%s AND state = ANY(%s) ORDER BY created, client_order_id',
                           (market, list(UNFINISHED)))
