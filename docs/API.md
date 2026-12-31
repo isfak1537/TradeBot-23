@@ -74,13 +74,7 @@ The body is optional. Without it, only the token is cancelled.
 {"installation_id": "example-id"}
 ```
 
-With an `installation_id` (1 to 256 characters), that phone also gets no more notifications. The server removes the phone and cancels the token in one step: both happen, or neither. Other phones keep their notifications. An unknown id changes nothing and gets the same answer. The id is never logged. `POST /v1/devices` turns notifications on again.
-
-Only Logout stops notifications. A login that runs out after its 8 hours does not.
-
-A phone without internet cannot tell the server. The app then says so, keeps the old token in secure storage only for this, and sends the logout again when it is next opened or comes back to the front. It removes that token when the server has answered, or when the token has expired.
-
-Only a 200 means that the phone was removed. If the logout gets 401 (an expired token), or a kept logout expires before it could be sent, the phone may still get notifications. The app then tells the client to log in again and press Logout once more. The server never accepts an expired token. If the client logs in again first, the old token is cancelled without the `installation_id`.
+The website sends no body. The server still accepts an optional `installation_id` (1 to 256 characters) and removes that phone in the same step, but nothing sends notifications any more (ADR 0015). The server never accepts an expired token.
 
 ```json
 {"logged_out": true}
@@ -380,7 +374,7 @@ Optional filters: `market`, `symbol`.
 
 ### POST /v1/devices
 
-Registers a phone for notifications. `installation_id` comes from Firebase.
+Not used by the website: there are no notifications (ADR 0015). Registers a phone. `installation_id` identifies it.
 
 ```json
 {"installation_id": "example-id", "platform": "android"}

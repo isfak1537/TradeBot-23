@@ -46,24 +46,11 @@ class TestService(unittest.TestCase):
             self.assertTrue(value.startswith("PGPASSFILE="), value)  # a path, not a password
 
 
-class TestPushTimer(unittest.TestCase):
-    def test_the_sender_runs_as_the_api_user_with_the_same_settings(self):
-        unit = settings(read("deploy", "tradebot-push.service"))
-        self.assertEqual((unit["Type"], unit["User"], unit["NoNewPrivileges"]),
-                         (["oneshot"], ["tradebot-api"], ["true"]))
-        self.assertEqual(unit["EnvironmentFile"], ["/etc/tradebot/api.env"])
-        self.assertTrue(unit["ExecStart"][0].endswith("-m server.send_push"))
-
-    def test_it_runs_every_five_minutes(self):
-        timer = settings(read("deploy", "tradebot-push.timer"))
-        self.assertEqual((timer["OnUnitActiveSec"], timer["WantedBy"]), (["5min"], ["timers.target"]))
-
-
 class TestEnvExample(unittest.TestCase):
     def test_has_the_names_the_server_reads_and_no_values(self):
         found = settings(read("deploy", "api.env.example"))
         self.assertEqual(sorted(found), ["API_DATABASE_URL", "APP_LOGIN_SECRET", "APP_PASSWORD_HASH",
-                                         "APP_USERNAME", "FIREBASE_CREDENTIALS_FILE", "TRADEBOT_DATA"])
+                                         "APP_USERNAME", "TRADEBOT_DATA", "WEB_DIR"])
         self.assertEqual({v for values in found.values() for v in values}, {""})
 
 

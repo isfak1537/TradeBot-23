@@ -10,6 +10,9 @@ class ApiUrlError implements Exception {
 
 const _thisComputer = {'localhost', '127.0.0.1', '::1'};
 
+/// A website with no address built in talks to the server it was loaded from.
+String apiAddress(String defined, {required bool web, required Uri page}) => defined.trim().isEmpty && web ? page.origin : defined;
+
 Uri parseApiUrl(String raw) {
   final text = raw.trim();
   final uri = Uri.tryParse(text);
