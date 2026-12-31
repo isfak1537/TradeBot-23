@@ -1,6 +1,6 @@
 # 0006. A mobile app with one server, instead of Telegram
 
-Status: Accepted  
+Status: Accepted. The phone app is replaced by a website, see 0015  
 Date: 2026-12-28
 
 ## Why we had to decide

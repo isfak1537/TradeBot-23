@@ -176,27 +176,19 @@ Check the login lock from outside: it must count the phone's address, not Caddy'
 times from one network (the sixth says "too many attempts"), then once with the right password from another network
 (mobile data, for example). That one must work.
 
-## 7. Phone notifications
+## 7. The website
 
-The sender needs a secret key of the Firebase project. In the [Firebase console](https://console.firebase.google.com/):
-the project, **Project settings**, **Service accounts**, **Generate new private key**. It downloads a JSON file. Keep it
-out of the repository and never send it in a chat. Copy it from your computer to the server, then delete the copy on the
-server's home folder:
+The API server also serves the website, from the same address. Build it on your own computer (Flutter 3.50.4), inside `app/`:
 
-    scp THE-FILE.json lead@SERVER:key.json
-    sudo install -m 640 -o root -g tradebot-api ~/key.json /etc/tradebot/firebase-service-account.json
-    rm ~/key.json
-    sudo nano /etc/tradebot/api.env      # FIREBASE_CREDENTIALS_FILE='/etc/tradebot/firebase-service-account.json'
+    flutter build web --release --no-web-resources-cdn
 
-Then the timer, which runs the sender every 5 minutes:
+`--no-web-resources-cdn` keeps the program files on your server, so the browser does not fetch them from Google. No server address is given: the website uses the server it came from.
 
-    sudo cp /opt/tradebot-api/deploy/tradebot-push.service /opt/tradebot-api/deploy/tradebot-push.timer /etc/systemd/system/
-    sudo systemctl daemon-reload
-    sudo systemctl enable --now tradebot-push.timer
-    sudo systemctl start tradebot-push
-    sudo journalctl -u tradebot-push -n 20
+Copy the folder `app/build/web` to the server as `/opt/tradebot-api/web`, add `WEB_DIR='/opt/tradebot-api/web'` to `/etc/tradebot/api.env`, then:
 
-The log must show no error (a run in which nothing could be sent is logged as an error and marked failed). A message gets 5 tries, one per run, and is not sent once it is a day old.
+    sudo systemctl restart tradebot-api
+
+Open `https://your-domain` on a computer or a phone.
 
 ## 8. An outside check that the server is alive
 

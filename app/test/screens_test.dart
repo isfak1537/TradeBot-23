@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tradebot_app/src/app.dart';
 import 'package:tradebot_app/src/links.dart';
-import 'package:tradebot_app/src/push.dart';
 import 'package:tradebot_app/src/strings.dart';
 
 import 'fake_server.dart';
@@ -15,14 +14,14 @@ const idSell = 'dse-2026-12-29-DEMOC-SELL';
 const idBlock = 'dse-2026-12-29-DEMOD-BUY';
 const idBot = 'us-2026-12-29-DEMOL-BUY';
 
-Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak, LinkOpener? opener, DateTime Function()? now, Push? push}) async {
+Future<S> start(WidgetTester t, {String? token = goodToken, void Function(FakeServer)? tweak, LinkOpener? opener, DateTime Function()? now}) async {
   t.view.physicalSize = const Size(390, 844);
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   final s = setup(token: token);
   tweak?.call(s.server);
-  await t.pumpWidget(TradeBotApp(api: s.api, now: now ?? () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true, push: push ?? NoPush()));
+  await t.pumpWidget(TradeBotApp(api: s.api, now: now ?? () => DateTime(2026, 12, 28, 9), linkOpener: opener ?? (_) async => true));
   await t.pumpAndSettle();
   return S(s.server, s.tokens, s.api);
 }
@@ -756,8 +755,10 @@ void main() {
       expect(key('news-not-checked'), findsNothing);
     });
 
-    test('the app has no web folder', () {
-      expect(Directory('web').existsSync(), isFalse);
+    test('the app is a website: a web folder and no phone folders with code', () {
+      expect(File('web/index.html').existsSync(), isTrue);
+      expect(File('android/app/src/main/AndroidManifest.xml').existsSync(), isFalse);
+      expect(File('pubspec.yaml').readAsStringSync(), isNot(contains('firebase')));
     });
   });
 
@@ -1553,16 +1554,14 @@ void main() {
           expect(text.contains(bad), isFalse, reason: '${f.path} contains $bad');
         }
       }
-      // The only things the app may send are login, confirm, skip, stop, resume, the capital limit and the phone's
-      // notification id.
-      // Nothing about the mode or a loss limit ever leaves the phone.
+      // The only things the app may send are login, confirm, skip, stop, resume and the capital limit.
+      // Nothing about the mode or a loss limit ever leaves the app.
       final api = File('lib/src/api.dart').readAsStringSync();
       expect(api.contains("'mode'"), isFalse);
       expect(api.contains("'live'"), isFalse);
       final posts = RegExp(r"_send\(\s*'POST',\s*\[([^\]]*)\]").allMatches(api).map((m) => m.group(1)).toList();
       expect(posts, [
         "'v1', 'login'",
-        "'v1', 'devices'",
         "'v1', 'orders', id, 'confirm'",
         "'v1', 'orders', id, 'skip'",
         "'v1', 'stop'",

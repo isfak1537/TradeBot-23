@@ -1,7 +1,7 @@
 # Instructions for coding agents
 
 TradeBot-23 is a rule-based trading bot. A shared core decides, a plug-in per market brings data and rules,
-a FastAPI server is the only door for the mobile app. Every market runs on fake money for now.
+a FastAPI server is the only door for the website. Every market runs on fake money for now.
 
 Read this file, `CONTRIBUTING.md`, `docs/API.md` and your task in `docs/AGENT_TASKS.md` before you write code.
 

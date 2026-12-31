@@ -27,18 +27,28 @@ class _LoginScreenState extends State<LoginScreen> {
     _message = widget.notice;
   }
 
-  /// A notice can arrive while the screen is open. What the client has typed stays.
-  @override
-  void didUpdateWidget(LoginScreen old) {
-    super.didUpdateWidget(old);
-    if (widget.notice != old.notice) _message = widget.notice;
-  }
-
   @override
   void dispose() {
     _user.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  /// The message to show, or null when the login worked. It is a function of its own on purpose: with the `try` inside
+  /// [_submit], the web compiler (Flutter 3.50.4) wrote JavaScript that used a variable it never declared.
+  Future<String?> _tryLogin(ApiClient api) async {
+    try {
+      await api.login(_user.text.trim(), _password.text);
+      return null;
+    } on WrongLogin {
+      return Words.wrongLogin;
+    } on TooManyAttempts {
+      return Words.tooManyAttempts;
+    } on NoConnection {
+      return Words.noConnection;
+    } on ApiException {
+      return Words.serverProblem;
+    }
   }
 
   Future<void> _submit() async {
@@ -51,19 +61,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _busy = true;
       _message = null;
     });
-    final api = SessionScope.of(context).api;
-    String? failure;
-    try {
-      await api.login(_user.text.trim(), _password.text);
-    } on WrongLogin {
-      failure = Words.wrongLogin;
-    } on TooManyAttempts {
-      failure = Words.tooManyAttempts;
-    } on NoConnection {
-      failure = Words.noConnection;
-    } on ApiException {
-      failure = Words.serverProblem;
-    }
+    final failure = await _tryLogin(SessionScope.of(context).api);
     if (!mounted) return;
     if (failure == null) {
       widget.onLoggedIn();

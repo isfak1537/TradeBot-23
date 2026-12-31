@@ -9,6 +9,7 @@ from datetime import date as Date, datetime
 from typing import Callable, Mapping, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
+from fastapi.staticfiles import StaticFiles
 
 from . import auth, errors, store as store_module
 from .config import ConfigError, Settings, load_settings
@@ -171,6 +172,8 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
         return {"registered": guarded(store.register_device, body.installation_id, body.platform)}  # the id is never logged
 
     app.include_router(v1)
+    if settings.web_dir:  # last, so every API path above wins. The website itself needs no login; its data does.
+        app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="website")
     return app
 
 

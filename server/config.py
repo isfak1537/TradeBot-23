@@ -3,6 +3,7 @@
 The server refuses to start when a setting is missing or weak. Error messages name the setting
 but never show its value.
 """
+import os
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
@@ -28,6 +29,7 @@ class Settings:
     password_hash: str
     login_secret: str
     database_url: Optional[str] = None  # only in real mode; never printed
+    web_dir: Optional[str] = None  # the built website; None: the server answers the API only
 
 SERVER_DB_USER = "tradebot_server"  # the only database user the server may use (see docs/DATABASE_SETUP.md)
 
@@ -49,6 +51,15 @@ def _database_url(env: Mapping[str, str]) -> str:
     if user != SERVER_DB_USER:
         raise ConfigError(f"API_DATABASE_URL must use the database user {SERVER_DB_USER}")
     return url
+
+
+def _web_dir(env: Mapping[str, str]) -> Optional[str]:
+    folder = (env.get("WEB_DIR") or "").strip()
+    if not folder:
+        return None
+    if not os.path.isfile(os.path.join(folder, "index.html")):
+        raise ConfigError("WEB_DIR has no index.html. Build the website first (see app/README.md)")
+    return folder
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -73,4 +84,4 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         )
 
     return Settings(data_mode=data_mode, username=username, password_hash=password_hash, login_secret=secret,
-                    database_url=database_url)
+                    database_url=database_url, web_dir=_web_dir(env))

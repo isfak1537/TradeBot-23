@@ -50,7 +50,7 @@ Otherwise the bot falls back to alert if its four checks pass, or to paper, and 
 
 ## Server (for the app)
 
-A FastAPI server is the only door the mobile app uses. Its paths are in `docs/API.md`. With `TRADEBOT_DATA=fake` it serves
+A FastAPI server is the only door the website uses. Its paths are in `docs/API.md`. With `TRADEBOT_DATA=fake` it serves
 invented data. With `TRADEBOT_DATA=real` it reads and answers from the bot's PostgreSQL database (`docs/DATABASE_SETUP.md`).
 
 Settings come from the environment (names are in `.env.example`; never put a value in git):
@@ -100,6 +100,6 @@ server, with HTTPS in front, follow [docs/DEPLOY.md](docs/DEPLOY.md).
 
 Tests for the server: `.venv\Scripts\python -m unittest tests.test_server` (Windows) or `.venv/bin/python -m unittest tests.test_server` (Mac, Linux).
 
-## App (for the client's phone)
+## Website (for the client's computer or phone browser)
 
-The Flutter app is in `app/`. How to run its tests and build it is in `app/README.md`. It needs Flutter 3.50.4 and no internet for the tests.
+The website is written in Flutter, in `app/`. How to run its tests and build it is in `app/README.md`. It needs Flutter 3.50.4 and no internet for the tests.

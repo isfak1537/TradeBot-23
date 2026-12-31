@@ -22,7 +22,7 @@ that is too big costs real money.
 
 | Person | Needs |
 | --- | --- |
-| Client | See each day what to buy or sell and why, answer from a phone, stop everything at any time |
+| Client | See each day what to buy or sell and why, answer in a browser on a computer or phone, stop everything at any time |
 | Team lead | Decide when a market may move from fake to real money, with proof |
 | Partner | Build the server and the app against a fixed contract |
 
@@ -183,7 +183,7 @@ The good last part is 36 trades and follows a clear loss, so it is not proof. Th
 | 2 | With real money, may a buy go through when the news check failed? | Lead | Real money |
 | 3 | Should Stop still show a sell warning once the money is real? Today it silences both | Lead | Real money |
 | 4 | Do DSE prices for the day arrive before 15:00? If not, no day counts toward the 20 | Lead | Fake-money run |
-| 5 | Android or iPhone? | Client | P6 |
+| 5 | Android or iPhone? | Client | Closed: a website, see ADR 0015 |
 | 6 | Who pays for the Claude API, the server and the domain? | Client | L7, P7 |
 | 7 | May this repository stay public? | Client | Now |
 | 8 | Which rules apply to the client in each market? Needs a qualified lawyer | Client | Real money |
