@@ -130,8 +130,8 @@ alone make it lose over time.
 
 ## Bonus shares (`dse`, `cse`)
 
-Task L11, decision [0015](adr/0015-bonus-shares-are-stored-events.md). Events are stored and checked. The books,
-signals and backtests do not use them yet.
+Task L11, decision [0015](adr/0015-bonus-shares-are-stored-events.md). The books, the daily run and the backtest use
+the stored events. There is no command yet to enter them.
 
 - An event says: market, share, ratio, the first trading day at the new price, the credit date (may be empty) and the
   link to the DSE news. It is entered after the BSEC consent. Rights issues, splits and cash dividends are refused.
@@ -142,6 +142,26 @@ signals and backtests do not use them yet.
   orders, fills and price limits use the real prices.
 - In `event_arrivals`, `qty` is the total that has arrived for that event in that book. The same report twice changes
   nothing.
+- An event counts from the first day on which the share has a price, on or after `first_day`. Before that it changes no
+  price, signal, value or report.
+- The bonus shares are all shares owned before `first_day`, earlier bonus shares included, times the ratio. They count
+  in the value and in the limits at once, the total cost stays, and they cannot be sold until they arrive. A position
+  shows them as `coming`; `qty` is what can be sold. The state also holds `reached` and `bonus` per event.
+- They arrive in the paper book (and the backtest) on the credit date; without one they stay on the way. In the real
+  book and in a `paper_confirm` book they arrive only by a row in `event_arrivals`.
+- On the first day the book divides its last close by 1 + ratio for that day's price limit; the day's close replaces it.
+- An answer is refused when it would leave the book owing shares: when the entitlement it makes smaller is already sold.
+  A reload of a saved book and a cancelled event never stop a run for this; the event stays.
+- A smaller entitlement, after a corrected answer, takes from that event's own shares only: first those on the way.
+- An event entered late still counts for the shares held before `first_day`. A sale already made stays made.
+- For a share with an event, a book with answers works out the average cost and the return of a sale with the fills in
+  date order. So a sale dated before `first_day` is measured from the cost without the bonus, however late it is
+  reported. Average cost is only close in these cases: shares taken over from a restart or an older state have one
+  price and date for all of them; a late answer that sells shares bought after its date keeps the figures of the order
+  in which the answers came; and a paper book that reaches an event late does not rewrite a sale it has made, and
+  gives shares it no longer holds the last close as their cost.
+- Cancelling takes out the shares that are still on the way, and arrived shares that are all still held. Once some were
+  sold, they stay.
 
 ## Crypto (`binance`)
 

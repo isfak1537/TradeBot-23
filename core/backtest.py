@@ -4,6 +4,7 @@ from datetime import date
 
 import pandas as pd
 
+from core import events
 from core.book import Book
 from core.config import path
 
@@ -19,12 +20,14 @@ def pick_universe(data, dates, n, select_days):
     return [s for _, s in scores[:n]]
 
 
-def simulate(cfg, plugin, strategy, data, universe, dates):
-    frames = {s: strategy.prepare(data[s]).set_index("date") for s in universe}
-    book = Book(cfg, plugin)
+def simulate(cfg, plugin, strategy, data, universe, dates, found=()):
+    """found: the bonus events. Signals see adjusted prices; the book fills at the real ones."""
+    frames = {s: strategy.prepare(events.adjust(data[s], found, s)).set_index("date") for s in universe}
+    prices = {s: events.trading_days(data[s], found, s).set_index("date") for s in universe}
+    book = Book(cfg, plugin, events=found)
     trades, curve = [], []
     for d in dates:
-        bars = {s: frames[s].loc[d] for s in universe if d in frames[s].index}
+        bars = {s: prices[s].loc[d] for s in universe if d in prices[s].index}
         _, t, ev = book.step(d, bars, frames, universe, strategy)
         trades += t
         curve.append((d, book.equity_prev))
@@ -65,7 +68,9 @@ def run(cfg, plugin, strategy, h, records):
         raise SystemExit("Not enough history")
     universe = pick_universe(data, dates, cfg["universe_size"], sd)
     test_dates = dates[sd:]
-    trades, curve = simulate(cfg, plugin, strategy, data, universe, test_dates)
+    found = events.bonuses(records, cfg["name"])
+    trades, curve = simulate(cfg, plugin, strategy, data, universe, test_dates, found)
+    held = {s: events.adjust(df, found, s) for s, df in data.items()}  # holding a share through a bonus loses nothing
     cutoff = test_dates[int(len(test_dates) * cfg["split"])]
     t_in = trades[trades["exit"] < cutoff]
     t_out = trades[trades["exit"] >= cutoff]
@@ -77,9 +82,9 @@ def run(cfg, plugin, strategy, h, records):
         "select_window": [dates[0], dates[sd - 1]], "test_period": [test_dates[0], test_dates[-1]], "unseen_from": cutoff,
         "universe": universe,
         "whole": seg_stats(trades, curve), "in_sample": seg_stats(t_in, c_in), "out_of_sample": seg_stats(t_out, c_out),
-        "hold_whole%": buy_hold(data, universe, fee, test_dates[0], test_dates[-1]),
-        "hold_in%": buy_hold(data, universe, fee, test_dates[0], c_in["date"].iloc[-1]),
-        "hold_out%": buy_hold(data, universe, fee, cutoff, test_dates[-1]),
+        "hold_whole%": buy_hold(held, universe, fee, test_dates[0], test_dates[-1]),
+        "hold_in%": buy_hold(held, universe, fee, test_dates[0], c_in["date"].iloc[-1]),
+        "hold_out%": buy_hold(held, universe, fee, cutoff, test_dates[-1]),
     }
     i, o = s["in_sample"], s["out_of_sample"]
     s["gate1"] = i["trades"] >= 30 and i["pf"] > 1.3 and i["maxdd%"] > -20 and i["profit%"] > 0
