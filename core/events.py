@@ -4,6 +4,7 @@ import json
 import math
 import re
 from datetime import date
+from decimal import ROUND_FLOOR, Decimal
 
 from core.config import path
 
@@ -53,7 +54,7 @@ def check(raw):
         percent = raw.get("percent")
         if type(percent) not in (int, float) or not math.isfinite(percent) or not 0 < percent <= 100:
             raise Refused(f"{symbol}: percent must be a number above 0 and at most 100, as in the DSE news, not {percent!r}")
-        out["ratio"] = percent / 100
+        out["ratio"] = float(Decimal(repr(percent)) / 100)  # 3.3 is 0.033, not 0.032999...
         if raw.get("credit_date") is not None:
             out["credit_date"] = _day(raw, "credit_date")
             if out["credit_date"] < out["first_day"]:
@@ -99,22 +100,57 @@ def load(file=None):
     return out
 
 
-def adjust(df, found, symbol):
-    """The prices of one share as signals and backtests must see them: before the first day of a bonus, prices are
-    divided by 1 + ratio and volume is multiplied by it. `found` holds the events of one market that are not cancelled.
-    Orders, fills and price limits use the real prices. The input is not changed; without an event it comes back as it is."""
-    mine = [e for e in found if e["symbol"] == symbol and e["kind"] == "bonus"]
-    if not mine:
-        return df
-    out = df.copy()
-    columns = ["open", "high", "low", "close", "volume"]
-    out[columns] = out[columns].astype(float)
-    for e in mine:
+def shares(owned, ratio):
+    """The bonus shares for `owned` shares, fractions left out. Exact decimals: 100 at 0.29 is 29, not 28."""
+    return int((Decimal(int(owned)) * Decimal(repr(float(ratio)))).to_integral_value(ROUND_FLOOR))
+
+
+def bonuses(records, market):
+    """The bonus events of a market that are not cancelled. Other markets than dse and cse have none."""
+    if market not in MARKETS:
+        return []
+    return [e for e in records.events(market) if e["kind"] == "bonus"]
+
+
+def totals(rows, book):
+    """{event id: shares that have arrived} in the book "paper" or "real": the highest total reported."""
+    out = {}
+    for r in rows:
+        if r["book"] == book:
+            out[r["event_id"]] = max(r["qty"], out.get(r["event_id"], 0))
+    return out
+
+
+def _come(df, found, symbol):
+    """The bonuses of this share whose first day is in the prices. One that is still ahead changes nothing."""
+    last = df["date"].max() if len(df) else ""
+    return [e for e in found if e["symbol"] == symbol and e["kind"] == "bonus" and e["first_day"] <= last]
+
+
+def trading_days(df, found, symbol):
+    """The real prices of the days the share traded. CSE may list the record date itself with the new price and no
+    trade; once the first day has come, that row is left out."""
+    out = df
+    for e in _come(df, found, symbol):
         if e["market"] == "cse":
-            # CSE may list the record date itself with the new price and no trade. It is not a day of trading.
             earlier = out.index[out["date"] < e["first_day"]]
             if len(earlier) and out.at[earlier[-1], "volume"] == 0:
                 out = out.drop(earlier[-1])
+    return df if out is df else out.reset_index(drop=True)
+
+
+def adjust(df, found, symbol):
+    """The prices of one share as signals must see them: before the first day of a bonus, prices are divided by
+    1 + ratio and volume is multiplied by it. `found` holds the events of one market that are not cancelled.
+    For signals and backtest statistics only: orders, fills, price limits and the client get the real prices.
+    The input is not changed; without an event that has come it is returned as it is."""
+    mine = _come(df, found, symbol)
+    if not mine:
+        return df
+    out = trading_days(df, found, symbol).copy()
+    columns = ["open", "high", "low", "close", "volume"]
+    out[columns] = out[columns].astype(float)
+    for e in mine:
         before = out["date"] < e["first_day"]
         out.loc[before, ["open", "high", "low", "close"]] /= 1 + e["ratio"]
         out.loc[before, "volume"] *= 1 + e["ratio"]

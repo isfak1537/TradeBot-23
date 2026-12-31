@@ -7,8 +7,9 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from core import broker as br
+from core import events as corporate
 from core import executor, gate, holdings, holidays, news as newsdesk, notify, quantity, signals
-from core.book import Book, price_text
+from core.book import Book, owned, price_text
 from core.config import path
 from core.records import BOOK_MODES
 
@@ -44,6 +45,10 @@ def fund(state, limit):
     return state
 
 
+def on_the_way(p):
+    return f" · {p['coming']} on the way, cannot be sold yet" if p.get("coming") else ""
+
+
 def unwatched(cfg, records):
     """(symbols, warning text) when the real book holds shares, for a run that does not use that book."""
     view = holdings.view(cfg, records, "real")  # with answers no run has taken yet
@@ -51,17 +56,19 @@ def unwatched(cfg, records):
     if not held:
         return None
     return list(held), "\n".join([f"[{cfg['name'].upper()}] WARNING: the real book holds shares that this run does not watch.",
-                      "The bot gives NO sell signal for them:"] + [f"  {s}: {p['qty']}" for s, p in held.items()])
+                      "The bot gives NO sell signal for them:"]
+                                  + [f"  {s}: {p['qty']}{on_the_way(p)}" for s, p in held.items()])
 
 
-def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet=(), restart=False, answers=None):
+def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet=(), restart=False, answers=None,
+             prices=None):
     """Run the book over each date in order. In the real book an order the client never received does not fill:
     signals from missed days are only listed, and kill switch sells wait until this report has shown them.
     missed(date, orders, low_balance) gets those signals, and valued(date) is called after every date.
     Dates in `quiet` give no signal (Stop). restart: the client resumed a halted book, so the loss limit is measured from
     the value before the newest date. Returns whether the loss limit was hit in these dates, too.
     With confirmations, answers(date) takes the client's answers in before each date is valued, and no order is carried
-    from one date to the next."""
+    from one date to the next. prices: the real prices per share, when frames holds prices adjusted for signals."""
     received = [] if book.fed else list(book.pending)
     fills, events, unsent, held_back = [], [], [], []
     hit = False
@@ -71,7 +78,8 @@ def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet
         if answers:
             answers(d)
         was_halted = book.halted
-        bars = {s: frames[s].loc[d] for s in universe if s in frames and d in frames[s].index}
+        rows = frames if prices is None else prices
+        bars = {s: rows[s].loc[d] for s in universe if s in rows and d in rows[s].index}
         day_fills, _, day_events = book.step(d, bars, frames, universe, strategy, quiet=d in quiet)
         hit = hit or (book.halted and not was_halted)
         fills += day_fills
@@ -81,7 +89,7 @@ def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet
             continue
         new = [o for o in book.pending if all(o is not r for r in received)]
         # A received sell stays until it fills, also when the kill switch has just replaced the waiting orders.
-        received = [o for o in received if o["side"] == "SELL" and o["sym"] in book.positions]
+        received = [o for o in received if o["side"] == "SELL" and book.positions.get(o["sym"], {}).get("qty")]
         for o in new:
             if o["why"] != "kill switch":
                 unsent.append((d, o["side"], o["sym"], o["why"]))
@@ -90,7 +98,7 @@ def catch_up(book, todo, frames, universe, strategy, real, missed, valued, quiet
         unsent += [(d, "BUY", x["sym"], x["why"]) for x in book.low_balance]
         missed(d, [o for o in new if o["why"] != "kill switch"], book.low_balance)
         book.pending = list(received)
-    book.pending += [o for o in held_back if o["sym"] in book.positions]
+    book.pending += [o for o in held_back if book.positions.get(o["sym"], {}).get("qty")]
     # Hit on a date without signals, and Stop is off now: the sell list is still due.
     if hit and todo[-1] not in quiet and not any(o["why"] == "kill switch" for o in book.pending):
         selling = {o["sym"] for o in book.pending if o["side"] == "SELL"}
@@ -178,7 +186,7 @@ def safety_row(cfg, appr, records, checks, mode, h):
             "daily_loss_limit_pct": round(cfg["daily_loss_limit"] * 100, 4),
             "total_loss_limit_pct": round(cfg["kill_drawdown"] * 100, 4),
             "stop_value": book["peak"] * (1 - cfg["kill_drawdown"]) if book else None,
-            "capital_used": sum(p["qty"] * p["px"] for p in positions.values()) * (1 + cfg["fee"]),
+            "capital_used": sum(owned(p) * p["px"] for p in positions.values()) * (1 + cfg["fee"]),
             "paper_days": gate.paper_days(cfg, records, h),
             "paper_days_required": int(appr.get("paper_days_required", 20))}
 
@@ -312,7 +320,16 @@ def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name, t
     # With a broker the broker's fills feed the book. Without one, the real book has only the client's answers.
     broker = plugin.has_broker and book_name != "nonews"
     confirm = not plugin.has_broker and book_name != "nonews" and (real or bool(cfg.get("paper_confirm")))
-    book = Book(cfg, plugin, state, limit=limit, confirm=confirm, broker=broker)
+    found = corporate.bonuses(records, cfg["name"])
+    arrivals, history = None, None
+    if found and book_name != "nonews":
+        arrivals = corporate.totals(records.arrivals(cfg["name"]), book_name)
+        if book_name == "paper" and not confirm:
+            since = (state or {}).get("since", "")
+            history = [(day, sym, qty if side == "BUY" else -qty)
+                       for day, sym, side, qty, _, placed, _ in records.orders(cfg["name"]) if placed == "paper" and day >= since]
+    book = Book(cfg, plugin, state, limit=limit, confirm=confirm, broker=broker, events=found, arrivals=arrivals,
+                history=history)
     if latest <= book.last_date:
         return None
     s = SimpleNamespace(book=book, state=state, last_date=book.last_date, stuck=None, switched=switched)
@@ -360,7 +377,7 @@ def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name, t
     if book.last_date and sum(d <= book.last_date for d in dates) < MIN_PAST_DATES:
         gap = f"The gap is too long: the last processed date is {book.last_date} and the loaded history cannot cover it."
         if real and book.positions:
-            held = [f"  {sym}: {p['qty']}" for sym, p in book.positions.items()]
+            held = [f"  {sym}: {p['qty']}{on_the_way(p)}" for sym, p in book.positions.items()]
             fix = [f"Then run: python run.py restart {cfg['name']}"] if book.confirm else []
             s.stuck = ([gap, "Bot changed nothing.", "The bot gives NO sell signal for these shares:"] + held + fix,
                        "অনেক দিন চালু ছিল না, তাই bot কিছু বদলায়নি")
@@ -381,7 +398,9 @@ def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name, t
                     for d in bad], "আজকের দাম পাওয়া যায়নি, তাই কিছু করা হয়নি")
         return s
     last = good[-1]
-    frames = {sym: strategy.prepare(df).set_index("date") for sym, df in data.items()}
+    # Signals see prices adjusted for bonuses; fills, price limits and everything shown use the real ones.
+    frames = {sym: strategy.prepare(corporate.adjust(df, found, sym)).set_index("date") for sym, df in data.items()}
+    prices = {sym: corporate.trading_days(df, found, sym).set_index("date") for sym, df in data.items()}
     missed_rows, values = [], []
 
     def missed(d, orders, low_balance):
@@ -394,8 +413,10 @@ def step_book(cfg, plugin, strategy, records, universe, data, mode, book_name, t
     # Stopped: no date gives a signal. Just resumed: only the newest date does.
     quiet = set(good) if stopped else set(good[:-1]) if resumed else set()
     fills, events, unsent, hit = catch_up(book, good, frames, universe, strategy, real, missed, valued,
-                                          quiet=quiet, restart=resumed and book.halted, answers=answers)
+                                          quiet=quiet, restart=resumed and book.halted, answers=answers,
+                                          prices=prices)
     events = [f"{d}: {e}" if len(good) > 1 else e for d, e in events]
+    taken["changed"] += [k for k in book.corrected if k not in taken["changed"]]
     s.__dict__.update(stopped=stopped, marker=marker, dropped_by_stop=dropped_by_stop, notes=notes, good=good, bad=bad,
                       have=have, last=last, frames=frames, fills=fills, events=events, unsent=unsent, hit=hit,
                       missed=missed_rows, values=values, **taken)
@@ -567,7 +588,8 @@ def process(cfg, appr, plugin, strategy, h, records, universe, data, today, mode
         lines += ["", "Blocked by news, not ordered:"] + [f"  BUY {sym}: {why}" for sym, why in blocked.items()]
     lines += ["", "Open positions:"]
     lines += [f"  {k}: {quantity.text(p['qty'])} @ {price_text(cfg, p['px'])} "
-              f"(now {price_text(cfg, book.last_close.get(k, p['px']))})" for k, p in book.positions.items()] or ["  none"]
+              f"(now {price_text(cfg, book.last_close.get(k, p['px']))}){on_the_way(p)}"
+              for k, p in book.positions.items()] or ["  none"]
     eq = book.equity_prev
     start_value = book.funded if real or book.fed else cfg["start_cash"]
     lines += ["", f"Value {cfg['currency']} {eq:,.0f} · cash {book.cash:,.0f} · change {(eq / start_value - 1) * 100:+.2f}%"]

@@ -470,6 +470,12 @@ Find out first:
 - What must change in the book (shares, average price, peak, the log of a book that waits for answers) and in the
   backtest?
 
+Open, found while building the books, to be solved before real money:
+
+- A book with answers takes them in the order they arrive. So a late sale may use shares that were bought after its
+  date: with 167 held on 2 January and 256 bought on 5 January, a sale of 233 dated 2 January is accepted. This has
+  nothing to do with bonus shares.
+
 ---
 
 ## P1. Server, login, fake data
