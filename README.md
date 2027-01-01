@@ -21,7 +21,7 @@ What we build and why: `docs/PRD.md`. Why it is built this way: `docs/adr/`.
     python -m unittest discover -s tests
 
 The bot needs PostgreSQL 18. Set it up once, with the commands for Mac, Windows and the server, in
-`docs/DATABASE_SETUP.md`.
+`docs/DATABASE_SETUP.md`. With Docker, for the database, website and bot together: `docs/DOCKER.md`.
 
 ## Stop
 
