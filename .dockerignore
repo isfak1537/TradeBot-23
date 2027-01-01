@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!run.py
+!core
+!plugins
+!strategies
+!server
+**/__pycache__
