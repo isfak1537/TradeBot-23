@@ -23,7 +23,7 @@ One task per session. The human reads the plan before the code and the diff befo
 | P3 | App: first six screens | P2 | Flutter installed |
 | P4 | App: other screens | P3 | - |
 | P5 | Server on the real database | P2, L5 | PostgreSQL 18 on the Windows PC |
-| P6 | Push notifications | P4, P5 | Firebase project |
+| P6 | Push notifications (removed, ADR 0015) | - | - |
 | P7 | Server machine | P5, L10 | VPS and domain |
 | J1 | Rehearsal, both of us | all | 5 trading days |
 
@@ -540,16 +540,8 @@ Done when: the same tests pass on `FakeStore` and on the local test database.
 
 ## P6. Push notifications
 
-Branch `feat/push`. Files: `server/`, `app/`, tests. Read the current official Firebase docs for Flutter first.
-
-- Use the Firebase installation id. The old registration token calls are deprecated.
-- The server sends unsent rows of `messages` and marks them. It retries with a limit, and a row is never sent twice after success.
-- No amounts in a notification. A tap opens the right order.
-- A `messages` row of kind `report` holds amounts and is never sent to a phone.
-- The service-account file path comes from `FIREBASE_CREDENTIALS_FILE`. The file is never in git.
-- iPhone needs an Apple Developer membership for the app, or the web app added to the Home Screen. Ask which phone the client uses before iPhone work.
-
-Done when: tests use a fake sender and cover retry, a removed device and no double send. The human then receives one with the app closed.
+Removed with the phone app (`docs/adr/0015-website-instead-of-phone-app.md`). No task is open. The bot still saves its
+messages in `messages`, and nothing delivers them. A new way to tell the client is needed before the client gets the website.
 
 ## P7. Server machine
 
@@ -580,7 +572,7 @@ strategy runs again in a new paper book.
 - [ ] One order went from signal to news to app to confirm to holdings
 - [ ] One part-fill, one skip, one expired order, one late fill
 - [ ] Stop pressed and resumed
-- [ ] One run broken on purpose, and the message arrived
+- [ ] One run broken on purpose, and its message was saved in `messages` and printed in the log
 - [ ] One backup restored
 - [ ] No secret in the repository history
 

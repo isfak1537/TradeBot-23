@@ -27,7 +27,7 @@ A table marked "later" exists with its rights but has no writer yet. The task in
 | `suggestions` | Claude's opinion on a signal or a held share, with links | bot | server, bot |
 | `decisions` | Result, reason and news ids per signal | bot | server, bot |
 | `messages` | Messages for the client, and every daily report | bot; server changes only `sent`, `tries` (P6) | server, bot |
-| `devices` | Phones that get notifications. `removed_at` marks a dead one | server (later, P5 and P6) | server, bot |
+| `devices` | Phones of the removed phone app. Nothing sends to them (ADR 0015). `removed_at` marks a dead one | server | server |
 | `revoked_tokens` | SHA-256 hashes of logged-out tokens, in lowercase hex, never a token | server (later) | server only |
 | `safety` | Mode, checks and limits per market, as of the last run | bot | server, bot |
 | `runs` | Each daily run with start, finish and result | bot | server, bot |

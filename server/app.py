@@ -33,6 +33,18 @@ def create_app(settings: Settings, store: Store, now: Optional[Callable[[], date
     revoked = revoked if revoked is not None else auth.RevokedTokens()
     errors.install(app)
 
+    @app.middleware("http")
+    async def browser_headers(request: Request, call_next):
+        response = await call_next(request)
+        # No other site may put these pages in a frame: it could hide our Confirm button under its own.
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        path = request.url.path
+        if settings.web_dir and path != "/health" and not path.startswith("/v1/"):
+            response.headers["Cache-Control"] = "no-cache"  # website files: ask again, so an update is seen
+        return response
+
     def require_login(authorization: Optional[str] = Header(default=None)) -> dict:
         parts = (authorization or "").split(" ")
         if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
