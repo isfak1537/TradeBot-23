@@ -509,6 +509,20 @@ void main() {
       expect(key('order-$idA'), findsNothing);
     });
 
+    testWidgets('a sell order gets reasons about selling, and sends the chosen one', (t) async {
+      final s = await start(t);
+      await openOrder(t, idSell);
+      await tap(t, key('order-skip'));
+      for (final reason in Words.sellSkipReasons) {
+        expect(find.text(reason), findsOneWidget);
+      }
+      expect(find.text('টাকা কম ছিল'), findsNothing);
+      expect(find.text('এই শেয়ার কিনতে চাইনি'), findsNothing);
+      await tap(t, key('reason-3'));
+      await tap(t, key('skip-save'));
+      expect(s.server.calls('POST', '/v1/orders/$idSell/skip').single.json, {'reason': 'এই শেয়ার বেচতে চাইনি'});
+    });
+
     testWidgets('a double tap sends one request', (t) async {
       final s = await toSkip(t, tweak: (s) => s.slowConfirm = const Duration(milliseconds: 300));
       await t.tap(key('skip-save'));

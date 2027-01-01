@@ -22,6 +22,8 @@ class _SkipScreenState extends State<SkipScreen> {
   bool _busy = false;
   String? _error;
 
+  List<String> get _reasons => widget.order.isBuy ? Words.skipReasons : Words.sellSkipReasons;
+
   Future<void> _save() async {
     if (_busy) return; // a double tap sends one request
     setState(() {
@@ -29,7 +31,7 @@ class _SkipScreenState extends State<SkipScreen> {
       _error = null;
     });
     final api = SessionScope.of(context).api;
-    final saved = await guard(context, () => api.skip(widget.order.id, Words.skipReasons[_picked]), (problem) {
+    final saved = await guard(context, () => api.skip(widget.order.id, _reasons[_picked]), (problem) {
       if (mounted) setState(() => _error = ProblemBox.text(problem));
     });
     if (!mounted) return;
@@ -57,8 +59,8 @@ class _SkipScreenState extends State<SkipScreen> {
                 groupValue: _picked,
                 onChanged: (v) => setState(() => _picked = v ?? _picked),
                 child: Column(children: [
-                  for (var i = 0; i < Words.skipReasons.length; i++)
-                    RadioListTile<int>(key: Key('reason-$i'), value: i, title: Text(Words.skipReasons[i], style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w500))),
+                  for (var i = 0; i < _reasons.length; i++)
+                    RadioListTile<int>(key: Key('reason-$i'), value: i, title: Text(_reasons[i], style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w500))),
                 ]),
               ),
             ),
